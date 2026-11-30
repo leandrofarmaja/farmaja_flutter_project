@@ -1,3 +1,4 @@
+
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -566,7 +567,6 @@ class PharmacyDashboardNotifier
   /// Exige:
   /// - Reserva pertencente à farmácia autenticada.
   /// - QR Code previamente validado.
-  /// - Pagamento confirmado pelo cliente.
   /// - Estado actual da reserva igual a Pago.
   Future<void> confirmarLevantamento(
     String reservationId,
@@ -599,20 +599,13 @@ class PharmacyDashboardNotifier
 
     if (reservation.status.trim().toLowerCase() != 'pago') {
       throw Exception(
-        'O levantamento só pode ser confirmado depois '
-        'da confirmação do pagamento pelo cliente.',
+        'A reserva ainda não está validada para levantamento.',
       );
     }
 
     if (reservation.qrValidadoEm == null) {
       throw Exception(
         'O código QR ainda não foi validado pela farmácia.',
-      );
-    }
-
-    if (reservation.clienteConfirmouPagamentoEm == null) {
-      throw Exception(
-        'O cliente ainda não confirmou o pagamento.',
       );
     }
 
@@ -929,8 +922,9 @@ class PharmacyDashboardNotifier
         throw Exception('Introduz um código de reserva válido.');
       }
 
-      // A validação do QR Code é apenas de leitura.
-      // Não confirma o pagamento nem o levantamento.
+      // A validação presencial confirma operacionalmente o pagamento
+      // e altera o estado da reserva para Pago.
+      // O levantamento físico continua a exigir confirmação separada.
       // O Realtime actualizará a lista após a alteração no Supabase.
       return await _dbService.validateReservationByQrCode(
         normalizedCode,
