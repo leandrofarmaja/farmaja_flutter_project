@@ -1,3 +1,4 @@
+
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -159,6 +160,85 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
 
     return profile;
+  }
+
+  /// Actualiza exclusivamente os dados pessoais autorizados.
+  ///
+  /// O ID, e-mail, função e nome da farmácia são preservados
+  /// a partir do perfil autenticado.
+  Future<bool> updateUserProfile({
+    required String fullName,
+    required String phone,
+    required String province,
+    required String district,
+    String? insuranceProvider,
+  }) async {
+    final currentUser = _authService.currentUser;
+    final existingUser = state.user;
+
+    if (currentUser == null ||
+        existingUser == null ||
+        currentUser.id != existingUser.id) {
+      state = state.copyWith(
+        isLoading: false,
+        error: 'A sessão não é válida. Inicie sessão novamente.',
+      );
+      return false;
+    }
+
+    if (state.isLoading) {
+      return false;
+    }
+
+    state = state.copyWith(
+      isLoading: true,
+      clearError: true,
+    );
+
+    try {
+      final updatedUser = UserModel(
+        id: existingUser.id,
+        email: existingUser.email,
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        province: province.trim(),
+        district: district.trim(),
+        insuranceProvider:
+            insuranceProvider?.trim().isEmpty == true
+                ? null
+                : insuranceProvider?.trim(),
+        role: existingUser.role,
+        pharmacyName: existingUser.pharmacyName,
+      );
+
+      await _dbService.upsertUserProfile(updatedUser);
+
+      final refreshedProfile =
+          await _loadUserProfile(existingUser.id);
+
+      if (_authService.currentUser?.id != existingUser.id) {
+        throw StateError(
+          'A sessão foi alterada durante a actualização do perfil.',
+        );
+      }
+
+      state = AuthState(
+        user: refreshedProfile,
+        isPasswordRecovery: state.isPasswordRecovery,
+      );
+
+      return true;
+    } catch (e) {
+      state = AuthState(
+        user: existingUser,
+        isLoading: false,
+        error: 'Não foi possível actualizar o perfil. '
+            'Verifique os dados e tente novamente. Detalhes: $e',
+        isPasswordRecovery: state.isPasswordRecovery,
+      );
+
+      return false;
+    }
   }
 
   Future<void> _initAuth() async {
