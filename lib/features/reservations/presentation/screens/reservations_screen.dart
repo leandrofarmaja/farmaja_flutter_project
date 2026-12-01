@@ -21,10 +21,10 @@ class ReservationsScreen extends ConsumerWidget {
     final reservations = ref.watch(reservationsProvider);
 
     return Scaffold(
-      backgroundColor: Color(0xFFF7FBF8),
+      backgroundColor: const Color(0xFFF7FBF8),
       appBar: AppBar(
         backgroundColor: Colors.white,
-        foregroundColor: Color(0xFF173B57),
+        foregroundColor: const Color(0xFF173B57),
         elevation: 0,
         scrolledUnderElevation: 0,
         toolbarHeight: 76,
@@ -38,7 +38,7 @@ class ReservationsScreen extends ConsumerWidget {
             return Text(
               'FARCLIK',
               style: GoogleFonts.plusJakartaSans(
-                color: Color(0xFF173B57),
+                color: const Color(0xFF173B57),
                 fontSize: 21,
                 fontWeight: FontWeight.w900,
                 letterSpacing: 0.5,
@@ -52,9 +52,9 @@ class ReservationsScreen extends ConsumerWidget {
             onPressed: () {
               ref.read(reservationsProvider.notifier).fetchReservations();
             },
-            icon: Icon(Icons.refresh_rounded),
+            icon: const Icon(Icons.refresh_rounded),
           ),
-          SizedBox(width: 8),
+          const SizedBox(width: 8),
         ],
       ),
       body: reservations.isEmpty
@@ -68,10 +68,10 @@ class ReservationsScreen extends ConsumerWidget {
                     .fetchReservations();
               },
               child: ListView.builder(
-                physics: AlwaysScrollableScrollPhysics(
+                physics: const AlwaysScrollableScrollPhysics(
                   parent: BouncingScrollPhysics(),
                 ),
-                padding: EdgeInsets.fromLTRB(20, 20, 20, 32),
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
                 itemCount: reservations.length + 1,
                 itemBuilder: (context, index) {
                   if (index == 0) {
@@ -122,21 +122,21 @@ class _ReservationsHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(bottom: 22),
+      padding: const EdgeInsets.only(bottom: 22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             'As minhas reservas',
             style: GoogleFonts.plusJakartaSans(
-              color: Color(0xFF173B57),
+              color: const Color(0xFF173B57),
               fontSize: 25,
               height: 1.2,
               fontWeight: FontWeight.w900,
               letterSpacing: -0.5,
             ),
           ),
-          SizedBox(height: 8),
+          const SizedBox(height: 8),
           Text(
             'Acompanhe o estado, o prazo e o levantamento '
             'dos seus medicamentos.',
@@ -147,7 +147,7 @@ class _ReservationsHeader extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
           ),
-          SizedBox(height: 17),
+          const SizedBox(height: 17),
           Container(
             height: 4,
             width: 42,
@@ -169,16 +169,16 @@ class _EmptyReservations extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: SingleChildScrollView(
-        physics: AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.all(28),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Align(
+            const Align(
               alignment: Alignment.centerLeft,
               child: _ReservationsHeader(),
             ),
-            SizedBox(height: 12),
+            const SizedBox(height: 12),
             Container(
               width: 112,
               height: 112,
@@ -194,8 +194,8 @@ class _EmptyReservations extends StatelessWidget {
             )
                 .animate()
                 .fadeIn(duration: 500.ms)
-                .scale(begin: Offset(0.85, 0.85)),
-            SizedBox(height: 24),
+                .scale(begin: const Offset(0.85, 0.85)),
+            const SizedBox(height: 24),
             Text(
               'Ainda não possui reservas',
               textAlign: TextAlign.center,
@@ -205,7 +205,7 @@ class _EmptyReservations extends StatelessWidget {
                 color: AppColors.textPrimaryLight,
               ),
             ),
-            SizedBox(height: 10),
+            const SizedBox(height: 10),
             Text(
               'Quando reservar medicamentos numa farmácia, '
               'poderá acompanhar aqui o estado e o prazo da sua reserva.',
@@ -223,7 +223,7 @@ class _EmptyReservations extends StatelessWidget {
   }
 }
 
-class _ReservationCard extends ConsumerStatefulWidget {
+class _ReservationCard extends StatefulWidget {
   final ReservationModel reservation;
   final VoidCallback onRating;
 
@@ -234,11 +234,10 @@ class _ReservationCard extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<_ReservationCard> createState() =>
-      _ReservationCardState();
+  State<_ReservationCard> createState() => _ReservationCardState();
 }
 
-class _ReservationCardState extends ConsumerState<_ReservationCard> {
+class _ReservationCardState extends State<_ReservationCard> {
   Timer? _timer;
   DateTime _now = DateTime.now();
 
@@ -266,6 +265,8 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
 
   bool get _qrWasValidated => reservation.qrValidadoEm != null;
 
+  bool get _isSaleRegistered => _isPaid || _qrWasValidated;
+
   bool get _canRate => _isCompleted && !reservation.isReviewed;
 
   DateTime? get _expiryDate {
@@ -282,6 +283,10 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
   }
 
   bool get _deadlineReached {
+    if (_isSaleRegistered || _isCompleted || _isExpired) {
+      return false;
+    }
+
     final remaining = _remainingTime;
     return remaining != null && remaining == Duration.zero;
   }
@@ -292,36 +297,43 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
       reservation.pickupCode.isNotEmpty &&
       !_isExpired &&
       !_isCompleted &&
-      !_deadlineReached;
-
-  bool get _canConfirmPurchase =>
-      _isAwaitingPayment &&
-      _qrWasValidated &&
-      !_isExpired &&
+      !_isSaleRegistered &&
       !_deadlineReached;
 
   Color get _statusColor {
-    if (_isCompleted || _isPaid) return AppColors.success;
-    if (_isExpired || _deadlineReached) return AppColors.danger;
+    if (_isCompleted || _isSaleRegistered) {
+      return AppColors.success;
+    }
+
+    if (_isExpired || _deadlineReached) {
+      return AppColors.danger;
+    }
+
     if (_isAwaitingPayment) return AppColors.warning;
+
     return AppColors.info;
   }
 
   String get _statusText {
     if (_isCompleted) return 'Levantada';
-    if (_isExpired || _deadlineReached) return 'Expirada';
-    if (_isPaid) return 'Pago';
+    if (_isSaleRegistered) return 'Venda registada';
+    if (_isExpired) return 'Expirada';
+    if (_deadlineReached) return 'Prazo terminado';
     if (_isAwaitingPayment) return 'Aguardando confirmação';
+
     return reservation.status;
   }
 
   IconData get _statusIcon {
     if (_isCompleted) return Icons.check_circle_rounded;
+    if (_isSaleRegistered) return Icons.verified_rounded;
+
     if (_isExpired || _deadlineReached) {
       return Icons.timer_off_rounded;
     }
-    if (_isPaid) return Icons.verified_rounded;
+
     if (_isAwaitingPayment) return Icons.schedule_rounded;
+
     return Icons.info_outline_rounded;
   }
 
@@ -335,8 +347,14 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
   void didUpdateWidget(covariant _ReservationCard oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    if (oldWidget.reservation.expiryDate !=
-        widget.reservation.expiryDate) {
+    final oldReservation = oldWidget.reservation;
+
+    final reservationChanged =
+        oldReservation.expiryDate != reservation.expiryDate ||
+        oldReservation.status != reservation.status ||
+        oldReservation.qrValidadoEm != reservation.qrValidadoEm;
+
+    if (reservationChanged) {
       _now = DateTime.now();
       _startCountdown();
     }
@@ -344,13 +362,17 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
 
   void _startCountdown() {
     _timer?.cancel();
+    _timer = null;
 
-    if (_expiryDate == null || _isExpired || _isCompleted) {
+    if (_expiryDate == null ||
+        _isExpired ||
+        _isCompleted ||
+        _isSaleRegistered) {
       return;
     }
 
     _timer = Timer.periodic(
-      Duration(seconds: 1),
+      const Duration(seconds: 1),
       (_) {
         if (!mounted) return;
 
@@ -360,6 +382,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
 
         if (_deadlineReached) {
           _timer?.cancel();
+          _timer = null;
         }
       },
     );
@@ -382,8 +405,11 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
   }
 
   Widget _buildCountdown() {
-    if (!_hasValidExpiry || _isExpired || _isCompleted) {
-      return SizedBox.shrink();
+    if (!_hasValidExpiry ||
+        _isExpired ||
+        _isCompleted ||
+        _isSaleRegistered) {
+      return const SizedBox.shrink();
     }
 
     if (_deadlineReached) {
@@ -396,15 +422,15 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
     }
 
     final remaining = _remainingTime;
-    if (remaining == null) return SizedBox.shrink();
+    if (remaining == null) return const SizedBox.shrink();
 
     final isUrgent = remaining.inMinutes < 15;
     final color = isUrgent ? AppColors.danger : AppColors.warning;
 
     return Container(
       width: double.infinity,
-      margin: EdgeInsets.only(top: 18),
-      padding: EdgeInsets.all(16),
+      margin: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(18),
@@ -427,7 +453,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
               size: 23,
             ),
           ),
-          SizedBox(width: 13),
+          const SizedBox(width: 13),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -442,7 +468,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                SizedBox(height: 5),
+                const SizedBox(height: 5),
                 Text(
                   _formatDuration(remaining),
                   style: GoogleFonts.plusJakartaSans(
@@ -465,76 +491,6 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
         ],
       ),
     );
-  }
-
-  Future<void> _confirmPurchase() async {
-    if (!_canConfirmPurchase) return;
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          title: Text(
-            'Confirmar compra',
-            style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800),
-          ),
-          content: Text(
-            'Confirme apenas depois de verificar o medicamento '
-            'e efectuar o pagamento presencialmente na farmácia.\n\n'
-            'Já verificou o medicamento e efectuou o pagamento?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext, false);
-              },
-              child: Text('Ainda não'),
-            ),
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(dialogContext, true);
-              },
-              child: Text('Confirmar compra'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (confirmed != true || !mounted) return;
-
-    try {
-      await ref
-          .read(reservationsProvider.notifier)
-          .confirmarPagamentoComoCliente(
-            reservationId: reservation.id,
-          );
-
-      await ref
-          .read(reservationsProvider.notifier)
-          .fetchReservations();
-
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Pagamento confirmado com sucesso.'),
-          backgroundColor: AppColors.success,
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Não foi possível confirmar a compra: $e'),
-          backgroundColor: AppColors.danger,
-        ),
-      );
-    }
   }
 
   Widget _buildMedicineImage() {
@@ -577,9 +533,9 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
 
   Widget _buildMedicineDetails() {
     return Container(
-      padding: EdgeInsets.all(14),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Color(0xFFF8FBF9),
+        color: const Color(0xFFF8FBF9),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
           color: AppColors.borderLight,
@@ -588,7 +544,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
       child: Row(
         children: [
           _buildMedicineImage(),
-          SizedBox(width: 14),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -602,7 +558,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
                     color: AppColors.textSecondaryLight,
                   ),
                 ),
-                SizedBox(height: 5),
+                const SizedBox(height: 5),
                 Text(
                   reservation.medicineName,
                   style: GoogleFonts.plusJakartaSans(
@@ -612,7 +568,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
                     color: AppColors.textPrimaryLight,
                   ),
                 ),
-                SizedBox(height: 7),
+                const SizedBox(height: 7),
                 Text(
                   '${reservation.totalPriceKz.toStringAsFixed(2)} Kz',
                   style: GoogleFonts.plusJakartaSans(
@@ -631,8 +587,8 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
 
   Widget _buildStatusBadge() {
     return Container(
-      constraints: BoxConstraints(maxWidth: 155),
-      padding: EdgeInsets.symmetric(
+      constraints: const BoxConstraints(maxWidth: 155),
+      padding: const EdgeInsets.symmetric(
         horizontal: 11,
         vertical: 8,
       ),
@@ -651,7 +607,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
             size: 15,
             color: _statusColor,
           ),
-          SizedBox(width: 5),
+          const SizedBox(width: 5),
           Flexible(
             child: Text(
               _statusText,
@@ -671,10 +627,10 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
   Widget _buildQrSection() {
     return Container(
       width: double.infinity,
-      margin: EdgeInsets.only(top: 18),
-      padding: EdgeInsets.all(18),
+      margin: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
+        gradient: const LinearGradient(
           colors: [
             Color(0xFFF0FDF4),
             Color(0xFFEFF8FF),
@@ -697,7 +653,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
                 color: AppColors.primary,
                 size: 21,
               ),
-              SizedBox(width: 8),
+              const SizedBox(width: 8),
               Text(
                 'Código de levantamento',
                 style: GoogleFonts.plusJakartaSans(
@@ -708,9 +664,9 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
               ),
             ],
           ),
-          SizedBox(height: 14),
+          const SizedBox(height: 14),
           Container(
-            padding: EdgeInsets.all(12),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(20),
@@ -718,7 +674,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
                 BoxShadow(
                   color: AppColors.primary.withValues(alpha: 0.07),
                   blurRadius: 18,
-                  offset: Offset(0, 6),
+                  offset: const Offset(0, 6),
                 ),
               ],
             ),
@@ -726,7 +682,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
               data: reservation.pickupCode,
             ),
           ),
-          SizedBox(height: 12),
+          const SizedBox(height: 12),
           Text(
             'Apresente este código na farmácia para validar '
             'a sua reserva.',
@@ -749,8 +705,8 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
   }) {
     return Container(
       width: double.infinity,
-      margin: EdgeInsets.only(top: 14),
-      padding: EdgeInsets.all(13),
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(16),
@@ -758,7 +714,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
       child: Row(
         children: [
           Icon(icon, color: color, size: 20),
-          SizedBox(width: 10),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
               message,
@@ -777,10 +733,8 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
 
   @override
   Widget build(BuildContext context) {
-    final canConfirmPurchase = _canConfirmPurchase;
-
     return Container(
-      margin: EdgeInsets.only(bottom: 18),
+      margin: const EdgeInsets.only(bottom: 18),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(25),
@@ -789,14 +743,14 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
         ),
         boxShadow: [
           BoxShadow(
-            color: Color(0xFF173B57).withValues(alpha: 0.045),
+            color: const Color(0xFF173B57).withValues(alpha: 0.045),
             blurRadius: 22,
-            offset: Offset(0, 8),
+            offset: const Offset(0, 8),
           ),
         ],
       ),
       child: Padding(
-        padding: EdgeInsets.all(17),
+        padding: const EdgeInsets.all(17),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -815,7 +769,7 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
                     size: 22,
                   ),
                 ),
-                SizedBox(width: 11),
+                const SizedBox(width: 11),
                 Expanded(
                   child: Text(
                     reservation.pharmacyName,
@@ -829,11 +783,11 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
                     ),
                   ),
                 ),
-                SizedBox(width: 8),
+                const SizedBox(width: 8),
                 _buildStatusBadge(),
               ],
             ),
-            SizedBox(height: 18),
+            const SizedBox(height: 18),
             _buildMedicineDetails(),
             _buildCountdown(),
             if (_canShowQr) _buildQrSection(),
@@ -842,40 +796,22 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
                 !_deadlineReached &&
                 !_isExpired)
               _buildInformationMessage(
-                message: 'A confirmação da compra ficará disponível '
-                    'após a leitura válida deste código pela farmácia.',
+                message: 'A venda será registada quando a farmácia '
+                    'validar o código QR da sua reserva.',
                 color: AppColors.warning,
                 icon: Icons.qr_code_scanner_rounded,
               ),
-            if (canConfirmPurchase) ...[
-              SizedBox(height: 17),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _confirmPurchase,
-                  icon: Icon(Icons.shopping_bag_outlined),
-                  label: Text('Confirmar compra'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    padding: EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            if (_isPaid)
+            if (_isSaleRegistered && !_isCompleted)
               _buildInformationMessage(
-                message: 'Pagamento confirmado. Aguarde a entrega '
-                    'do medicamento.',
+                message: 'A venda foi registada pela farmácia. '
+                    'Aguarde a entrega física do medicamento.',
                 color: AppColors.success,
                 icon: Icons.verified_rounded,
               ),
             if (_isCompleted)
               _buildInformationMessage(
-                message: 'Muito obrigado. Volte sempre!',
+                message: 'Medicação entregue com sucesso. '
+                    'Muito obrigado. Volte sempre!',
                 color: AppColors.success,
                 icon: Icons.check_circle_rounded,
               ),
@@ -886,20 +822,27 @@ class _ReservationCardState extends ConsumerState<_ReservationCard> {
                 color: AppColors.danger,
                 icon: Icons.timer_off_rounded,
               ),
+            if (_deadlineReached && !_isExpired)
+              _buildInformationMessage(
+                message: 'O prazo terminou. Aguarde a actualização '
+                    'do estado da reserva.',
+                color: AppColors.danger,
+                icon: Icons.timer_off_rounded,
+              ),
             if (_canRate) ...[
-              SizedBox(height: 16),
+              const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
                   onPressed: widget.onRating,
-                  icon: Icon(Icons.star_rate_rounded),
-                  label: Text('Avaliar experiência'),
+                  icon: const Icon(Icons.star_rate_rounded),
+                  label: const Text('Avaliar experiência'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.primary,
                     side: BorderSide(
                       color: AppColors.primary,
                     ),
-                    padding: EdgeInsets.symmetric(vertical: 15),
+                    padding: const EdgeInsets.symmetric(vertical: 15),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
                     ),
@@ -935,8 +878,8 @@ class _CountdownMessage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      margin: EdgeInsets.only(top: 18),
-      padding: EdgeInsets.all(14),
+      margin: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(16),
@@ -947,7 +890,7 @@ class _CountdownMessage extends StatelessWidget {
       child: Row(
         children: [
           Icon(icon, color: color, size: 21),
-          SizedBox(width: 10),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
               message,
