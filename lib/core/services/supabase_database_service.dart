@@ -342,32 +342,72 @@ return MedicineModel(
 // ============================================================
 
 Future<List<ReservationModel>> getReservations(
-String userId,
+  String userId,
 ) async {
-final currentUser = _client.auth.currentUser;
+  final currentUser = _client.auth.currentUser;
 
-if (currentUser == null || currentUser.id != userId) {  
-  throw Exception(  
-    'Só podes consultar as reservas da conta autenticada.',  
-  );  
-}  
+  if (currentUser == null || currentUser.id != userId) {
+    throw Exception(
+      'Só podes consultar as reservas da conta autenticada.',
+    );
+  }
 
-try {  
-  final response = await _client  
-      .from('reservas')  
-      .select(_reservationSelect)  
-      .eq('user_id', currentUser.id)  
-      .order('criado_em', ascending: false);  
+  try {
+    final response = await _client
+        .from('reservas')
+        .select(_reservationSelect)
+        .eq('user_id', currentUser.id)
+        .order('criado_em', ascending: false);
 
-  return List<Map<String, dynamic>>.from(response)  
-      .map(_reservationFromDatabase)  
-      .toList();  
-} catch (e) {  
-  throw Exception(  
-    'Não foi possível carregar as reservas: $e',  
-  );  
-}
+    final reservationRows =
+        List<Map<String, dynamic>>.from(response);
 
+    if (reservationRows.isEmpty) {
+      return <ReservationModel>[];
+    }
+
+    final reviewResponse = await _client
+        .from('avaliacoes')
+        .select('reservation_id, pharmacy_rating, created_at')
+        .eq('user_id', currentUser.id)
+        .order('created_at', ascending: false);
+
+    final reviewByReservation = <String, double>{};
+
+    for (final review
+        in List<Map<String, dynamic>>.from(reviewResponse)) {
+      final reservationId =
+          (review['reservation_id'] ?? '').toString();
+      final rating = review['pharmacy_rating'];
+
+      if (reservationId.isEmpty ||
+          rating is! num ||
+          reviewByReservation.containsKey(reservationId)) {
+        continue;
+      }
+
+      reviewByReservation[reservationId] = rating.toDouble();
+    }
+
+    return reservationRows.map((row) {
+      final reservationId = (row['id'] ?? '').toString();
+      final rating = reviewByReservation[reservationId];
+
+      return _reservationFromDatabase({
+        ...row,
+        '_is_reviewed': rating != null,
+        '_review_rating': rating,
+      });
+    }).toList();
+  } on PostgrestException catch (e) {
+    throw Exception(
+      'Não foi possível carregar as reservas e o estado das avaliações: ${e.message}',
+    );
+  } catch (e) {
+    throw Exception(
+      'Não foi possível carregar as reservas: $e',
+    );
+  }
 }
 
 // ============================================================
@@ -635,8 +675,10 @@ return ReservationModel(
   expiryDate: (row['expira_em'] ?? '').toString(),  
   status: (row['status'] ?? 'Aguardando confirmação').toString(),  
   prescriptionUploaded: row['receita_enviada'] == true,  
-  isReviewed: false,  
-  reviewRating: null,  
+  isReviewed: row['_is_reviewed'] == true,
+  reviewRating: row['_review_rating'] is num
+      ? (row['_review_rating'] as num).toDouble()
+      : null,  
   metodoPagamento: row['metodo_pagamento']?.toString(),  
   clienteConfirmouPagamentoEm:  
       _dateTimeFromDatabase(  
