@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -385,7 +384,6 @@ class PharmacyDashboardNotifier
 
           if (record.isEmpty) return;
 
-          // A coluna id deve ser a chave primária da notificação.
           final notificationKey = record['id']?.toString();
 
           if (notificationKey != null &&
@@ -409,106 +407,8 @@ class PharmacyDashboardNotifier
             'de novas reservas: $e',
       );
     }
-  }
-
-
-  Future<void> _configureReservationSubscription(
-    String pharmacyId,
-  ) async {
-    if (!mounted) return;
-
-    if (_subscribedReservationsPharmacyId == pharmacyId &&
-        _reservationChannel != null) {
-      return;
-    }
-
-    await _removeReservationSubscription();
-
-    if (!mounted) return;
-
-    try {
-      if (state.pharmacyDetails?.id != pharmacyId) return;
-
-      final channel = _dbService.client
-          .channel('farclik-reservations-$pharmacyId')
-          .onPostgresChanges(
-            event: PostgresChangeEvent.all,
-            schema: 'public',
-            table: 'reservas',
-            filter: PostgresChangeFilter(
-              type: PostgresChangeFilterType.eq,
-              column: 'farmacia_id',
-              value: pharmacyId,
-            ),
-            callback: (PostgresChangePayload payload) {
-              if (!mounted) return;
-
-              if (state.pharmacyDetails?.id != pharmacyId) {
-                return;
-              }
-
-              unawaited(_refreshPharmacyReservations(pharmacyId));
-            },
-          );
-
-      _reservationChannel = channel;
-      _subscribedReservationsPharmacyId = pharmacyId;
-
-      channel.subscribe();
-    } catch (e) {
-      if (!mounted) return;
-
-      _reservationChannel = null;
-      _subscribedReservationsPharmacyId = null;
-
-      state = state.copyWith(
-        error:
-            'Não foi possível activar a actualização em tempo real '
-            'das reservas: $e',
-      );
-    }
-  }
-
-  Future<void> _refreshPharmacyReservations(
-    String pharmacyId,
-  ) async {
-    if (!mounted) return;
-
-    if (state.pharmacyDetails?.id != pharmacyId) return;
-
-    if (_refreshingReservations) {
-      _reservationRefreshRequested = true;
-      return;
-    }
-
-    _refreshingReservations = true;
-
-    try {
-      do {
-        _reservationRefreshRequested = false;
-
-        final reservations =
-            await _dbService.getAllReservationsForPharmacy();
-
-        if (!mounted) return;
-
-        if (state.pharmacyDetails?.id != pharmacyId) return;
-
-        state = state.copyWith(
-          reservations: reservations,
-          error: null,
-        );
-      } while (_reservationRefreshRequested && mounted);
-    } catch (e) {
-      if (!mounted) return;
-
-      state = state.copyWith(
-        error:
-            'Não foi possível actualizar as reservas em tempo real: $e',
-      );
-    } finally {
-
-  Future<void> _refreshUnreadCount(String pharmacyId) async {
+  } 
+    Future<void> _refreshUnreadCount(String pharmacyId) async {
     try {
       final count =
           await _notificationService.getUnreadCount(pharmacyId);
@@ -1080,3 +980,4 @@ final pharmacyDashboardProvider = StateNotifierProvider<
   final dbService = ref.watch(supabaseDatabaseServiceProvider);
   return PharmacyDashboardNotifier(dbService);
 });
+  
