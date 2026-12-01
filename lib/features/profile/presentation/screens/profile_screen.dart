@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -166,16 +167,18 @@ class ProfileScreen extends ConsumerWidget {
                 _ProfileInfoTile(
                   icon: Icons.location_on_outlined,
                   title: 'Localização',
-                  value: location.isNotEmpty ? location : 'Não indicada',
+                  value: location.isNotEmpty
+                      ? location
+                      : 'Não indicada',
                 ),
-                if (isCustomer &&
-                    user.insuranceProvider != null &&
-                    user.insuranceProvider!.trim().isNotEmpty) ...[
+                if (isCustomer) ...[
                   const _InfoDivider(),
                   _ProfileInfoTile(
                     icon: Icons.health_and_safety_outlined,
                     title: 'Seguro de saúde',
-                    value: user.insuranceProvider!,
+                    value: user.insuranceProvider?.trim().isNotEmpty == true
+                        ? user.insuranceProvider!
+                        : 'Não indicado',
                   ),
                 ],
                 if (isPharmacy &&
@@ -192,6 +195,30 @@ class ProfileScreen extends ConsumerWidget {
                   begin: 0.06,
                   end: 0,
                 ),
+
+            if (isCustomer) ...[
+              const SizedBox(height: 18),
+              OutlinedButton.icon(
+                onPressed: () => _showEditProfile(context, ref, user),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.primaryDark,
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(
+                    color: Color(0xFFB8DEC4),
+                  ),
+                  minimumSize: const Size.fromHeight(53),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(17),
+                  ),
+                ),
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text(
+                  'Editar os meus dados',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+
             if (isPharmacy) ...[
               const SizedBox(height: 26),
               _AccessCard(
@@ -232,24 +259,29 @@ class ProfileScreen extends ConsumerWidget {
                 'Terminar sessão',
                 style: TextStyle(fontWeight: FontWeight.w700),
               ),
-              onPressed: () async {
-                try {
-                  await ref.read(authProvider.notifier).logout();
-                  if (context.mounted) {
-                    context.go('/login');
-                  }
-                } catch (_) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Não foi possível terminar a sessão. Tente novamente.',
-                        ),
-                      ),
-                    );
-                  }
-                }
-              },
+              onPressed: authState.isLoading
+                  ? null
+                  : () async {
+                      await ref.read(authProvider.notifier).logout();
+
+                      if (!context.mounted) return;
+
+                      final currentState = ref.read(authProvider);
+
+                      if (currentState.user == null &&
+                          currentState.error == null) {
+                        context.go('/login');
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              currentState.error ??
+                                  'Não foi possível terminar a sessão.',
+                            ),
+                          ),
+                        );
+                      }
+                    },
             ),
             const SizedBox(height: 22),
             const Center(
@@ -264,6 +296,303 @@ class ProfileScreen extends ConsumerWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showEditProfile(
+    BuildContext context,
+    WidgetRef ref,
+    dynamic user,
+  ) async {
+    final result = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _EditProfileSheet(user: user),
+    );
+
+    if (!context.mounted || result != true) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Perfil actualizado com sucesso.'),
+        backgroundColor: Color(0xFF15803D),
+      ),
+    );
+  }
+}
+
+class _EditProfileSheet extends ConsumerStatefulWidget {
+  final dynamic user;
+
+  const _EditProfileSheet({required this.user});
+
+  @override
+  ConsumerState<_EditProfileSheet> createState() =>
+      _EditProfileSheetState();
+}
+
+class _EditProfileSheetState
+    extends ConsumerState<_EditProfileSheet> {
+  final _formKey = GlobalKey<FormState>();
+
+  late final TextEditingController _nameController;
+  late final TextEditingController _phoneController;
+  late final TextEditingController _provinceController;
+  late final TextEditingController _districtController;
+  late final TextEditingController _insuranceController;
+
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _nameController =
+        TextEditingController(text: widget.user.fullName);
+    _phoneController =
+        TextEditingController(text: widget.user.phone);
+    _provinceController =
+        TextEditingController(text: widget.user.province);
+    _districtController =
+        TextEditingController(text: widget.user.district);
+    _insuranceController = TextEditingController(
+      text: widget.user.insuranceProvider ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _phoneController.dispose();
+    _provinceController.dispose();
+    _districtController.dispose();
+    _insuranceController.dispose();
+    super.dispose();
+  }
+
+  String? _requiredValidator(String? value, String field) {
+    if (value == null || value.trim().isEmpty) {
+      return 'Indique $field.';
+    }
+
+    return null;
+  }
+
+  Future<void> _save() async {
+    if (_saving || !(_formKey.currentState?.validate() ?? false)) {
+      return;
+    }
+
+    setState(() => _saving = true);
+
+    final success = await ref
+        .read(authProvider.notifier)
+        .updateUserProfile(
+          fullName: _nameController.text,
+          phone: _phoneController.text,
+          province: _provinceController.text,
+          district: _districtController.text,
+          insuranceProvider: _insuranceController.text,
+        );
+
+    if (!mounted) return;
+
+    setState(() => _saving = false);
+
+    if (success) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+
+    final error = ref.read(authProvider).error ??
+        'Não foi possível actualizar os dados.';
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(error),
+        backgroundColor: AppColors.danger,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(22, 12, 22, 24 + bottomInset),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(28),
+        ),
+      ),
+      child: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD8E2DC),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 22),
+              const Text(
+                'Editar os meus dados',
+                style: TextStyle(
+                  color: Color(0xFF173B57),
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Actualize as informações pessoais da sua conta.',
+                style: TextStyle(
+                  color: Color(0xFF64748B),
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 24),
+              _EditField(
+                controller: _nameController,
+                label: 'Nome completo',
+                icon: Icons.person_outline_rounded,
+                validator: (value) =>
+                    _requiredValidator(value, 'o nome completo'),
+              ),
+              const SizedBox(height: 15),
+              _EditField(
+                controller: _phoneController,
+                label: 'Telefone',
+                icon: Icons.phone_outlined,
+                keyboardType: TextInputType.phone,
+                validator: (value) =>
+                    _requiredValidator(value, 'o telefone'),
+              ),
+              const SizedBox(height: 15),
+              _EditField(
+                controller: _provinceController,
+                label: 'Província',
+                icon: Icons.location_on_outlined,
+                validator: (value) =>
+                    _requiredValidator(value, 'a província'),
+              ),
+              const SizedBox(height: 15),
+              _EditField(
+                controller: _districtController,
+                label: 'Município / Distrito',
+                icon: Icons.map_outlined,
+                validator: (value) =>
+                    _requiredValidator(value, 'o município ou distrito'),
+              ),
+              const SizedBox(height: 15),
+              _EditField(
+                controller: _insuranceController,
+                label: 'Seguro de saúde (opcional)',
+                icon: Icons.health_and_safety_outlined,
+                textCapitalization: TextCapitalization.words,
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                height: 54,
+                child: FilledButton.icon(
+                  onPressed: _saving ? null : _save,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  icon: _saving
+                      ? const SizedBox(
+                          width: 19,
+                          height: 19,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.save_outlined),
+                  label: Text(
+                    _saving ? 'A guardar...' : 'Guardar alterações',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: _saving
+                    ? null
+                    : () => Navigator.of(context).pop(),
+                child: const Text('Cancelar'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EditField extends StatelessWidget {
+  final TextEditingController controller;
+  final String label;
+  final IconData icon;
+  final TextInputType keyboardType;
+  final String? Function(String?)? validator;
+  final TextCapitalization textCapitalization;
+
+  const _EditField({
+    required this.controller,
+    required this.label,
+    required this.icon,
+    this.keyboardType = TextInputType.text,
+    this.validator,
+    this.textCapitalization = TextCapitalization.words,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: keyboardType,
+      textCapitalization: textCapitalization,
+      validator: validator,
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon, color: AppColors.primaryDark),
+        filled: true,
+        fillColor: const Color(0xFFF9FCFA),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(15),
+          borderSide: const BorderSide(color: Color(0xFFE2ECE5)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(15),
+          borderSide: const BorderSide(color: Color(0xFFE2ECE5)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(15),
+          borderSide: const BorderSide(
+            color: AppColors.primary,
+            width: 1.5,
+          ),
         ),
       ),
     );
