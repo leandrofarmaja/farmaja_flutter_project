@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/services/supabase_database_service.dart';
@@ -109,6 +110,7 @@ class PharmacyDashboardNotifier
     extends StateNotifier<PharmacyDashboardState> {
   final SupabaseDatabaseService _dbService;
   final PharmacyNotificationService _notificationService;
+
   final ReservationSoundService _reservationSoundService =
       const ReservationSoundService();
 
@@ -124,14 +126,16 @@ class PharmacyDashboardNotifier
 
   bool _refreshingReservations = false;
   bool _reservationRefreshRequested = false;
+  bool _loadingDashboard = false;
+
+  // Impede que respostas antigas do contador substituam as mais recentes.
+  int _unreadCountRequestId = 0;
 
   PharmacyDashboardNotifier(this._dbService)
       : _notificationService = PharmacyNotificationService(_dbService),
         super(PharmacyDashboardState(isLoading: true)) {
     loadDashboardData();
   }
-
-  bool _loadingDashboard = false;
 
   /// Carrega o painel. Ignora pedidos se já houver um carregamento em curso.
   /// Com [silent] = true mantém o conteúdo visível.
@@ -177,6 +181,7 @@ class PharmacyDashboardNotifier
       List<ReservationModel> reservations = [];
       List<PrescriptionModel> prescriptions = [];
       List<PharmacyPaymentModel> payments = [];
+
       String? loadingError;
 
       try {
@@ -271,7 +276,6 @@ class PharmacyDashboardNotifier
             ),
             callback: (PostgresChangePayload payload) {
               if (!mounted) return;
-
               if (state.pharmacyDetails?.id != pharmacyId) return;
 
               unawaited(_refreshPharmacyReservations(pharmacyId));
@@ -299,7 +303,6 @@ class PharmacyDashboardNotifier
     String pharmacyId,
   ) async {
     if (!mounted) return;
-
     if (state.pharmacyDetails?.id != pharmacyId) return;
 
     if (_refreshingReservations) {
@@ -316,7 +319,6 @@ class PharmacyDashboardNotifier
         final reservations = await _dbService.getAllReservationsForPharmacy();
 
         if (!mounted) return;
-
         if (state.pharmacyDetails?.id != pharmacyId) return;
 
         state = state.copyWith(
@@ -362,26 +364,17 @@ class PharmacyDashboardNotifier
     if (!mounted) return;
 
     try {
-      final count = await _notificationService.getUnreadCount(pharmacyId);
-
-      if (!mounted) return;
-
       if (state.pharmacyDetails?.id != pharmacyId) return;
 
-      state = state.copyWith(
-        unreadReservationsCount: count,
-      );
-
-      _notificationChannel =
-          _notificationService.subscribeToNewNotifications(
+      // Regista primeiro o canal Realtime para reduzir a janela
+      // entre a consulta inicial e a recepção de novas notificações.
+      final channel = _notificationService.subscribeToNewNotifications(
         pharmacyId: pharmacyId,
         onInsert: (PostgresChangePayload payload) {
           if (!mounted) return;
-
           if (state.pharmacyDetails?.id != pharmacyId) return;
 
           final record = payload.newRecord;
-
           if (record.isEmpty) return;
 
           final notificationKey = record['id']?.toString();
@@ -398,8 +391,20 @@ class PharmacyDashboardNotifier
         },
       );
 
+      _notificationChannel = channel;
       _subscribedPharmacyId = pharmacyId;
+
+      if (!mounted) return;
+
+      if (state.pharmacyDetails?.id != pharmacyId) {
+        await _removeNotificationSubscription();
+        return;
+      }
+
+      await _refreshUnreadCount(pharmacyId);
     } catch (e) {
+      await _removeNotificationSubscription();
+
       if (!mounted) return;
 
       state = state.copyWith(
@@ -407,21 +412,27 @@ class PharmacyDashboardNotifier
             'de novas reservas: $e',
       );
     }
-  } 
-    Future<void> _refreshUnreadCount(String pharmacyId) async {
+  }
+
+  Future<void> _refreshUnreadCount(String pharmacyId) async {
+    final requestId = ++_unreadCountRequestId;
+
     try {
       final count =
           await _notificationService.getUnreadCount(pharmacyId);
 
       if (!mounted) return;
-
+      if (requestId != _unreadCountRequestId) return;
       if (state.pharmacyDetails?.id != pharmacyId) return;
 
       state = state.copyWith(
         unreadReservationsCount: count,
+        error: null,
       );
     } catch (e) {
       if (!mounted) return;
+      if (requestId != _unreadCountRequestId) return;
+      if (state.pharmacyDetails?.id != pharmacyId) return;
 
       state = state.copyWith(
         error:
@@ -452,6 +463,9 @@ class PharmacyDashboardNotifier
   }
 
   Future<void> _removeNotificationSubscription() async {
+    // Invalida consultas de contador que ainda estejam em curso.
+    _unreadCountRequestId++;
+
     final channel = _notificationChannel;
 
     _notificationChannel = null;
@@ -831,6 +845,7 @@ class PharmacyDashboardNotifier
         newStock,
         newStock > 0,
       );
+
       await loadDashboardData();
       return true;
     } on UnsupportedError {
@@ -867,6 +882,7 @@ class PharmacyDashboardNotifier
         medicineId,
         newPrice,
       );
+
       await loadDashboardData();
       return true;
     } on UnsupportedError {
@@ -890,6 +906,7 @@ class PharmacyDashboardNotifier
   Future<bool> deleteMedicine(String medicineId) async {
     try {
       await _dbService.deleteMedicine(medicineId);
+
       await loadDashboardData();
       return true;
     } on UnsupportedError {
@@ -954,6 +971,7 @@ class PharmacyDashboardNotifier
         status,
         notes,
       );
+
       await loadDashboardData();
       return true;
     } on UnsupportedError {
@@ -980,4 +998,3 @@ final pharmacyDashboardProvider = StateNotifierProvider<
   final dbService = ref.watch(supabaseDatabaseServiceProvider);
   return PharmacyDashboardNotifier(dbService);
 });
-  
