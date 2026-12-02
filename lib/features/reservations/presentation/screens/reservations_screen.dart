@@ -1,4 +1,3 @@
-
 import 'dart:async';
 import 'dart:ui' show FontFeature;
 
@@ -14,7 +13,7 @@ import '../../../reviews/presentation/widgets/rate_experience_dialog.dart';
 import '../providers/reservations_provider.dart';
 
 class ReservationsScreen extends ConsumerWidget {
-  ReservationsScreen({super.key});
+  const ReservationsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
