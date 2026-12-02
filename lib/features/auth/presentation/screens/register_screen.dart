@@ -95,8 +95,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       return 'Introduza uma palavra-passe';
     }
 
-    if (value.length < 6) {
-      return 'A palavra-passe deve ter pelo menos 6 caracteres';
+    if (value.length < 12) {
+      return 'A palavra-passe deve ter pelo menos 12 caracteres';
     }
 
     return null;
