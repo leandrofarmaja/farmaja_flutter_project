@@ -1,3 +1,4 @@
+
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="ao.farclik.app">
 
@@ -28,6 +29,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Recuperação da palavra-passe -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -35,6 +37,16 @@
                 <data
                     android:scheme="farmaja"
                     android:host="reset-callback" />
+            </intent-filter>
+
+            <!-- Confirmação do endereço de e-mail -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="farmaja"
+                    android:host="email-confirmation" />
             </intent-filter>
 
         </activity>
