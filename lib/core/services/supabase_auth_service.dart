@@ -1,3 +1,4 @@
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class SupabaseAuthService {
@@ -40,6 +41,7 @@ class SupabaseAuthService {
         email: email,
         password: password,
         data: userMetadata,
+        emailRedirectTo: 'farmaja://email-confirmation',
       );
       return response;
     } on AuthException catch (e) {
