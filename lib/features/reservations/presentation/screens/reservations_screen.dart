@@ -1,3 +1,4 @@
+
 import 'dart:async';
 import 'dart:ui' show FontFeature;
 
@@ -242,8 +243,7 @@ class _ReservationCardState extends State<_ReservationCard> {
 
   ReservationModel get reservation => widget.reservation;
 
-  String get _normalizedStatus =>
-      reservation.status.trim().toLowerCase();
+  String get _normalizedStatus => reservation.status.trim().toLowerCase();
 
   bool get _isAwaitingPayment =>
       _normalizedStatus == 'aguardando confirmação' ||
@@ -253,8 +253,7 @@ class _ReservationCardState extends State<_ReservationCard> {
   bool get _isPaid => _normalizedStatus == 'pago';
 
   bool get _isExpired =>
-      _normalizedStatus == 'expirada' ||
-      _normalizedStatus == 'expired';
+      _normalizedStatus == 'expirada' || _normalizedStatus == 'expired';
 
   bool get _isCompleted =>
       _normalizedStatus == 'levantada' ||
@@ -264,7 +263,13 @@ class _ReservationCardState extends State<_ReservationCard> {
 
   bool get _qrWasValidated => reservation.qrValidadoEm != null;
 
-  bool get _isSaleRegistered => _isPaid || _qrWasValidated;
+  bool get _bothPaymentsConfirmed =>
+      reservation.clienteConfirmouPagamentoEm != null &&
+      reservation.farmaciaConfirmouPagamentoEm != null;
+
+  // A venda só é considerada paga quando as duas confirmações existem.
+  // A validação QR, isoladamente, nunca regista uma venda.
+  bool get _isSaleRegistered => _isPaid && _bothPaymentsConfirmed;
 
   bool get _canRate => _isCompleted && !reservation.isReviewed;
 
@@ -297,6 +302,7 @@ class _ReservationCardState extends State<_ReservationCard> {
       !_isExpired &&
       !_isCompleted &&
       !_isSaleRegistered &&
+      !_qrWasValidated &&
       !_deadlineReached;
 
   Color get _statusColor {
@@ -315,7 +321,7 @@ class _ReservationCardState extends State<_ReservationCard> {
 
   String get _statusText {
     if (_isCompleted) return 'Levantada';
-    if (_isSaleRegistered) return 'Venda registada';
+    if (_isSaleRegistered) return 'Pagamento confirmado';
     if (_isExpired) return 'Expirada';
     if (_deadlineReached) return 'Prazo terminado';
     if (_isAwaitingPayment) return 'Aguardando confirmação';
@@ -351,7 +357,11 @@ class _ReservationCardState extends State<_ReservationCard> {
     final reservationChanged =
         oldReservation.expiryDate != reservation.expiryDate ||
         oldReservation.status != reservation.status ||
-        oldReservation.qrValidadoEm != reservation.qrValidadoEm;
+        oldReservation.qrValidadoEm != reservation.qrValidadoEm ||
+        oldReservation.clienteConfirmouPagamentoEm !=
+            reservation.clienteConfirmouPagamentoEm ||
+        oldReservation.farmaciaConfirmouPagamentoEm !=
+            reservation.farmaciaConfirmouPagamentoEm;
 
     if (reservationChanged) {
       _now = DateTime.now();
@@ -730,6 +740,190 @@ class _ReservationCardState extends State<_ReservationCard> {
     );
   }
 
+  Widget _buildGuidanceMessage() {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppColors.primary.withValues(alpha: 0.12),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.info_outline_rounded,
+            color: AppColors.primary,
+            size: 21,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Acompanhe a sua compra! Confirme o pagamento e '
+              'acompanhe as etapas da sua reserva até à entrega '
+              'do medicamento. A sua participação é importante!',
+              style: GoogleFonts.plusJakartaSans(
+                color: const Color(0xFF166534),
+                fontSize: 12,
+                height: 1.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProgressStep({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required bool completed,
+    required bool active,
+    required bool isLast,
+  }) {
+    final color = completed || active
+        ? AppColors.primary
+        : const Color(0xFFB8C7C0);
+
+    return Expanded(
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  height: 2,
+                  color: completed || active
+                      ? AppColors.primary
+                      : const Color(0xFFE3EBE6),
+                ),
+              ),
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: completed
+                      ? AppColors.primary
+                      : active
+                          ? AppColors.primaryLight
+                          : const Color(0xFFF1F5F2),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: color.withValues(alpha: 0.35),
+                    width: 1.2,
+                  ),
+                ),
+                child: Icon(
+                  completed ? Icons.check_rounded : icon,
+                  color: completed
+                      ? Colors.white
+                      : color,
+                  size: 19,
+                ),
+              ),
+              Expanded(
+                child: Container(
+                  height: 2,
+                  color: isLast
+                      ? Colors.transparent
+                      : completed
+                          ? AppColors.primary
+                          : const Color(0xFFE3EBE6),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.plusJakartaSans(
+              color: completed || active
+                  ? AppColors.textPrimaryLight
+                  : AppColors.textSecondaryLight,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.plusJakartaSans(
+              color: AppColors.textSecondaryLight,
+              fontSize: 9,
+              height: 1.3,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProgressTracker() {
+    final reservationComplete = !_isExpired;
+    final paymentComplete = _bothPaymentsConfirmed && _isPaid;
+    final pickupComplete = _isCompleted;
+
+    final paymentActive =
+        reservationComplete && !paymentComplete && !_isExpired;
+
+    final pickupActive = paymentComplete && !pickupComplete;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 8,
+        vertical: 16,
+      ),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAFCFB),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.borderLight),
+      ),
+      child: Row(
+        children: [
+          _buildProgressStep(
+            title: 'Reserva',
+            subtitle: _isExpired ? 'Expirada' : 'Registada',
+            icon: Icons.receipt_long_rounded,
+            completed: reservationComplete,
+            active: false,
+            isLast: false,
+          ),
+          _buildProgressStep(
+            title: 'Pagamento',
+            subtitle: paymentComplete
+                ? 'Confirmado'
+                : _qrWasValidated
+                    ? 'Código validado'
+                    : 'Por confirmar',
+            icon: Icons.payments_rounded,
+            completed: paymentComplete,
+            active: paymentActive,
+            isLast: false,
+          ),
+          _buildProgressStep(
+            title: 'Levantamento',
+            subtitle: pickupComplete ? 'Concluído' : 'Por concluir',
+            icon: Icons.medication_rounded,
+            completed: pickupComplete,
+            active: pickupActive,
+            isLast: true,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -789,31 +983,53 @@ class _ReservationCardState extends State<_ReservationCard> {
             const SizedBox(height: 18),
             _buildMedicineDetails(),
             _buildCountdown(),
+
+            if (!_isExpired)
+              _buildGuidanceMessage(),
+
+            if (!_isExpired)
+              _buildProgressTracker(),
+
             if (_canShowQr) _buildQrSection(),
+
+            if (_qrWasValidated && !_isSaleRegistered && !_isCompleted)
+              _buildInformationMessage(
+                message: 'O código QR foi validado pela farmácia. '
+                    'Aguarde a confirmação do pagamento pelo cliente '
+                    'e pela farmácia.',
+                color: AppColors.info,
+                icon: Icons.qr_code_scanner_rounded,
+              ),
+
             if (_isAwaitingPayment &&
                 !_qrWasValidated &&
                 !_deadlineReached &&
                 !_isExpired)
               _buildInformationMessage(
-                message: 'A venda será registada quando a farmácia '
-                    'validar o código QR da sua reserva.',
+                message: 'Apresente o código QR na farmácia. '
+                    'A validação do código não confirma o pagamento.',
                 color: AppColors.warning,
                 icon: Icons.qr_code_scanner_rounded,
               ),
+
             if (_isSaleRegistered && !_isCompleted)
               _buildInformationMessage(
-                message: 'A venda foi registada pela farmácia. '
-                    'Aguarde a entrega física do medicamento.',
+                message: 'O pagamento foi confirmado pelo cliente '
+                    'e pela farmácia. Aguarde a entrega física '
+                    'do medicamento.',
                 color: AppColors.success,
                 icon: Icons.verified_rounded,
               ),
+
             if (_isCompleted)
               _buildInformationMessage(
-                message: 'Medicação entregue com sucesso. '
-                    'Muito obrigado. Volte sempre!',
+                message: 'Obrigado pela preferência! A sua compra '
+                    'foi concluída com sucesso. Obrigado por escolher '
+                    'o FARCLIK. Volte sempre!',
                 color: AppColors.success,
                 icon: Icons.check_circle_rounded,
               ),
+
             if (_isExpired)
               _buildInformationMessage(
                 message: 'Esta reserva expirou. O código QR já não '
@@ -821,6 +1037,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                 color: AppColors.danger,
                 icon: Icons.timer_off_rounded,
               ),
+
             if (_deadlineReached && !_isExpired)
               _buildInformationMessage(
                 message: 'O prazo terminou. Aguarde a actualização '
@@ -828,6 +1045,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                 color: AppColors.danger,
                 icon: Icons.timer_off_rounded,
               ),
+
             if (_canRate) ...[
               const SizedBox(height: 16),
               SizedBox(
@@ -849,6 +1067,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                 ),
               ),
             ],
+
             if (reservation.isReviewed)
               _buildInformationMessage(
                 message: 'Esta reserva já foi avaliada.',
