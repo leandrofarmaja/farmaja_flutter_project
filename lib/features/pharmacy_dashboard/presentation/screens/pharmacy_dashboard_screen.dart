@@ -1,3 +1,4 @@
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -23,17 +24,15 @@ import '../widgets/subscription_payment_dialog.dart';
 // ---------------------------------------------------------------------------
 // Recursos gráficos
 // ---------------------------------------------------------------------------
-// Nomes exactamente como estão na pasta assets/images do repositório.
+
 const String _kHeroPhoto = 'assets/images/farmacia_destaquec.jpg';
 const String _kHealthIllustration = 'assets/images/Ilustração_3d_saude.jpg';
-
-// Profissional de farmácia.
-// Se o ficheiro não existir, o errorBuilder esconde a imagem sem partir o ecrã.
 const String _kProfessional = 'assets/images/esmy_foto.jpg';
 
 // ---------------------------------------------------------------------------
 // Dicionário oficial de ícones
 // ---------------------------------------------------------------------------
+
 const Color _kYellow = Color(0xFFF59E0B);
 const Color _kOrange = Color(0xFFF97316);
 final Color _kBlue = Colors.blue.shade700;
@@ -471,7 +470,7 @@ class _PharmacyDashboardScreenState
     );
   }
 
-  /// Cabeçalho com fotografia, profissional (PNG transparente) e nome da farmácia.
+  /// Cabeçalho com fotografia, profissional e nome da farmácia.
   Widget _buildHero(PharmacyDashboardState state) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(24),
@@ -507,8 +506,6 @@ class _PharmacyDashboardScreenState
               right: 0,
               bottom: 0,
               height: 160,
-              // A foto é JPG (sem transparência): esbatemos a borda esquerda
-              // para se fundir com o cabeçalho.
               child: ShaderMask(
                 blendMode: BlendMode.dstIn,
                 shaderCallback: (rect) => LinearGradient(
@@ -586,8 +583,6 @@ class _PharmacyDashboardScreenState
   Widget build(BuildContext context) {
     final state = ref.watch(pharmacyDashboardProvider);
 
-    // Material 3 + Plus Jakarta Sans aplicados a todo o ecrã e aos diálogos
-    // abertos a partir dele.
     final base = Theme.of(context);
     final theme = base.copyWith(
       useMaterial3: true,
@@ -700,9 +695,6 @@ class _PharmacyDashboardScreenState
             ],
           ),
         ),
-        // Só mostra o ecrã de carregamento total na primeira abertura.
-        // Em actualizações (refresh, validar QR, stock, notificações) o
-        // conteúdo mantém-se visível e aparece apenas uma barra de progresso.
         body: (state.isLoading && state.pharmacyDetails == null)
             ? Center(child: CircularProgressIndicator())
             : Column(
@@ -711,27 +703,28 @@ class _PharmacyDashboardScreenState
                   Expanded(child: _buildDashboardBody(state)),
                 ],
               ),
-        floatingActionButton: (state.isLoading && state.pharmacyDetails == null) ||
-                state.isBlockedOrExpired
-            ? null
-            : FloatingActionButton.extended(
-                onPressed: () => _showAddEditMedicineModal(),
-                backgroundColor: AppColors.primary,
-                icon: Icon(
-                  Icons.add_rounded,
-                  color: Colors.white,
-                ),
-                label: Text(
-                  'Novo Medicamento',
-                  style: GoogleFonts.plusJakartaSans(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ).animate().fadeIn(delay: 500.ms).scale(
-                    begin: Offset(0.85, 0.85),
-                    curve: Curves.easeOutBack,
-                  ),
+        floatingActionButton:
+            (state.isLoading && state.pharmacyDetails == null) ||
+                    state.isBlockedOrExpired
+                ? null
+                : FloatingActionButton.extended(
+                    onPressed: () => _showAddEditMedicineModal(),
+                    backgroundColor: AppColors.primary,
+                    icon: Icon(
+                      Icons.add_rounded,
+                      color: Colors.white,
+                    ),
+                    label: Text(
+                      'Novo Medicamento',
+                      style: GoogleFonts.plusJakartaSans(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ).animate().fadeIn(delay: 500.ms).scale(
+                        begin: Offset(0.85, 0.85),
+                        curve: Curves.easeOutBack,
+                      ),
       ),
     );
   }
@@ -920,7 +913,10 @@ class _PharmacyDashboardScreenState
               'O acesso à gestão está bloqueado. '
               'Contacta o administrador para confirmar o estado da conta.',
               textAlign: TextAlign.center,
-              style: GoogleFonts.plusJakartaSans(fontSize: 13, color: Colors.black87),
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                color: Colors.black87,
+              ),
             ).cascade(2),
             SizedBox(height: 24),
             FilledButton.icon(
@@ -951,12 +947,13 @@ class _PharmacyDashboardScreenState
     return 'Estado não confirmado';
   }
 
+  // -------------------------------------------------------------------------
+  // Estados das reservas
+  // -------------------------------------------------------------------------
+
   String _getReservationStatusLabel(String status) {
     switch (status.trim().toLowerCase()) {
       case 'levantada':
-      case 'completed':
-      case 'resgatado':
-      case 'entregue':
         return 'Levantada';
 
       case 'pago':
@@ -973,14 +970,11 @@ class _PharmacyDashboardScreenState
   }
 
   bool _isCompleted(String status) {
-    return _getReservationStatusLabel(status) == 'Levantada';
+    return status.trim().toLowerCase() == 'levantada';
   }
 
-  DateTime? _getFinalPaymentConfirmationDate(
-    ReservationModel reservation,
-  ) {
-    // A venda é registada no momento da validação presencial do QR Code.
-    return reservation.qrValidadoEm?.toLocal();
+  DateTime _getReservationDate(ReservationModel reservation) {
+    return reservation.reservationDate.toLocal();
   }
 
   DateTime _getStatsPeriodStart(DateTime now) {
@@ -1018,15 +1012,15 @@ class _PharmacyDashboardScreenState
     final periodStart = _getStatsPeriodStart(now);
     final periodEnd = _getStatsPeriodEnd(periodStart);
 
-    final registeredSalesInPeriod =
-        state.reservations.where((reservation) {
-      final saleRegisteredAt =
-          _getFinalPaymentConfirmationDate(reservation);
+    // Apenas reservas efectivamente levantadas podem ser contabilizadas.
+    // A data de referência é a data em que a reserva foi criada.
+    final registeredSalesInPeriod = state.reservations.where((reservation) {
+      if (!_isCompleted(reservation.status)) return false;
 
-      if (saleRegisteredAt == null) return false;
+      final reservationDate = _getReservationDate(reservation);
 
-      return !saleRegisteredAt.isBefore(periodStart) &&
-          saleRegisteredAt.isBefore(periodEnd);
+      return !reservationDate.isBefore(periodStart) &&
+          reservationDate.isBefore(periodEnd);
     }).toList();
 
     final revenueInPeriod = registeredSalesInPeriod.fold<double>(
@@ -1041,11 +1035,14 @@ class _PharmacyDashboardScreenState
         children: [
           _buildHero(state).cascade(0),
           SizedBox(height: 20),
+
           Text(
             'Visão geral do desempenho',
             style: FarclikType.h2,
           ).cascade(1),
+
           SizedBox(height: 12),
+
           SegmentedButton<String>(
             segments: [
               ButtonSegment(value: 'Dia', label: Text('Dia')),
@@ -1054,12 +1051,17 @@ class _PharmacyDashboardScreenState
             ],
             selected: {_selectedStatsPeriod},
             onSelectionChanged: (selection) {
-              setState(() => _selectedStatsPeriod = selection.first);
+              setState(() {
+                _selectedStatsPeriod = selection.first;
+              });
             },
           ).cascade(2),
+
           SizedBox(height: 16),
+
           GridView.count(
-            crossAxisCount: MediaQuery.of(context).size.width > 600 ? 4 : 2,
+            crossAxisCount:
+                MediaQuery.of(context).size.width > 600 ? 4 : 2,
             crossAxisSpacing: 12,
             mainAxisSpacing: 12,
             childAspectRatio: 1.4,
@@ -1067,19 +1069,21 @@ class _PharmacyDashboardScreenState
             physics: NeverScrollableScrollPhysics(),
             children: [
               _buildStatCard(
-                title: 'Valor das vendas registadas',
+                title: 'Valor das vendas concluídas',
                 value: '${revenueInPeriod.toInt()} Kz',
                 icon: Icons.payments_rounded,
                 color: Colors.green.shade700,
                 bgColor: Colors.green.shade50,
               ).cascade(3),
+
               _buildStatCard(
-                title: 'Vendas registadas',
+                title: 'Vendas concluídas',
                 value: '${registeredSalesInPeriod.length}',
                 icon: Iconsax.calendar_tick,
                 color: _kGreen,
                 bgColor: Colors.green.shade50,
               ).cascade(4),
+
               _buildStatCard(
                 title: 'Itens em stock',
                 value: '${state.totalStockItems}',
@@ -1089,7 +1093,9 @@ class _PharmacyDashboardScreenState
               ).cascade(5),
             ],
           ),
+
           SizedBox(height: 24),
+
           Container(
             padding: EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -1122,7 +1128,7 @@ class _PharmacyDashboardScreenState
                         ),
                       ),
                       Text(
-                        'Confirma o código da reserva no levantamento.',
+                        'Confirma o código antes de entregar o medicamento.',
                         style: GoogleFonts.plusJakartaSans(
                           color: Colors.white70,
                           fontSize: 12,
@@ -1142,12 +1148,16 @@ class _PharmacyDashboardScreenState
               ],
             ),
           ).cascade(6),
+
           SizedBox(height: 24),
+
           Text(
             'Actividade recente',
             style: FarclikType.h2,
           ).cascade(7),
+
           SizedBox(height: 8),
+
           if (state.reservations.isEmpty)
             SizedBox(
               width: double.infinity,
@@ -1159,7 +1169,7 @@ class _PharmacyDashboardScreenState
             ...state.reservations.take(3).toList().asMap().entries.map((entry) {
               final reservation = entry.value;
               final label = _getReservationStatusLabel(reservation.status);
-              final completed = label == 'Levantada';
+              final completed = _isCompleted(reservation.status);
               final paid = label == 'Pago';
               final expired = label == 'Expirada';
 
@@ -1186,7 +1196,9 @@ class _PharmacyDashboardScreenState
                   ),
                   title: Text(
                     reservation.medicineName,
-                    style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold),
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   subtitle: Text(
                     'Código: ${reservation.pickupCode} • '
@@ -1556,14 +1568,14 @@ class _PharmacyDashboardScreenState
                       reservation.status,
                     );
 
-                    final completed = label == 'Levantada';
+                    final completed = _isCompleted(reservation.status);
                     final paid = label == 'Pago';
                     final expired = label == 'Expirada';
 
                     final qrValidated = reservation.qrValidadoEm != null;
 
-                    // A validação do QR regista a venda.
-                    // A entrega física é confirmada separadamente.
+                    // A validação do QR confirma o código da reserva.
+                    // A venda só é concluída após a confirmação da entrega.
                     final canConfirmDelivery = paid && qrValidated;
 
                     final isProcessing = _processingReservations.contains(
@@ -1650,7 +1662,7 @@ class _PharmacyDashboardScreenState
                                   SizedBox(width: 6),
                                   Text(
                                     'QR Code: '
-                                    '${qrValidated ? "Validado — venda registada" : "Pendente"}',
+                                    '${qrValidated ? "Validado — código confirmado" : "Pendente"}',
                                     style: GoogleFonts.plusJakartaSans(
                                       color: qrValidated
                                           ? Colors.green.shade700
