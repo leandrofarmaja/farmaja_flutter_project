@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
@@ -27,6 +28,7 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
   bool _isCameraActive = true;
   bool _showManualEntry = false;
   bool _isCameraUnavailable = false;
+  bool _isRestartingCamera = false;
 
   ReservationModel? _validatedReservation;
   String? _errorMessage;
@@ -54,7 +56,11 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
   }
 
   Future<void> _handleScan(BarcodeCapture capture) async {
-    if (_isValidating || _validatedReservation != null) return;
+    if (_isValidating ||
+        _isRestartingCamera ||
+        _validatedReservation != null) {
+      return;
+    }
 
     String? scannedCode;
 
@@ -107,7 +113,7 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
               'Código inválido, reserva expirada ou sem autorização para esta farmácia.';
         }
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
 
       setState(() {
@@ -119,11 +125,12 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
   }
 
   Future<void> _restartCamera() async {
-    if (_isValidating || !mounted) return;
+    if (_isValidating || _isRestartingCamera || !mounted) return;
 
     setState(() {
+      _isRestartingCamera = true;
       _errorMessage = null;
-      _isCameraActive = true;
+      _isCameraActive = false;
       _showManualEntry = false;
       _isCameraUnavailable = false;
     });
@@ -132,13 +139,19 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
       await _scannerController.start();
 
       if (!mounted) return;
-    } catch (e) {
+
+      setState(() {
+        _isCameraActive = true;
+        _isRestartingCamera = false;
+      });
+    } catch (_) {
       if (!mounted) return;
 
       setState(() {
         _isCameraActive = false;
         _showManualEntry = true;
         _isCameraUnavailable = true;
+        _isRestartingCamera = false;
         _errorMessage =
             'Não foi possível iniciar a câmara. Introduza o código manualmente.';
       });
@@ -146,7 +159,7 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
   }
 
   Future<void> _resetForAnotherCode() async {
-    if (!mounted) return;
+    if (!mounted || _isValidating || _isRestartingCamera) return;
 
     setState(() {
       _validatedReservation = null;
@@ -154,16 +167,21 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
       _codeController.clear();
       _showManualEntry = false;
       _isCameraUnavailable = false;
+      _isCameraActive = false;
     });
 
     await _restartCamera();
   }
 
-  void _switchToManualEntry() {
-    if (_isValidating) return;
+  Future<void> _switchToManualEntry() async {
+    if (_isValidating || _isRestartingCamera) return;
 
     if (_isCameraActive) {
-      _scannerController.stop();
+      try {
+        await _scannerController.stop();
+      } catch (_) {
+        // A introdução manual continua disponível.
+      }
     }
 
     if (!mounted) return;
@@ -176,7 +194,7 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
   }
 
   void _handleCameraError() {
-    if (!mounted) return;
+    if (!mounted || _isCameraUnavailable) return;
 
     setState(() {
       _isCameraActive = false;
@@ -293,7 +311,6 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
                   ),
                 ],
               ),
-
               const SizedBox(height: 22),
 
               if (_validatedReservation != null) ...[
@@ -304,6 +321,19 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
 
                 if (_isCameraUnavailable && !_showManualEntry)
                   _buildCameraUnavailable(),
+
+                if (_isRestartingCamera) ...[
+                  const SizedBox(height: 24),
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'A reiniciar a câmara...',
+                    style: TextStyle(
+                      color: _navy,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
 
                 if (_isValidating) ...[
                   const SizedBox(height: 24),
@@ -331,9 +361,7 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
                     enabled: !_isValidating,
                     textInputAction: TextInputAction.done,
                     decoration: _inputDecoration(),
-                    onFieldSubmitted: (value) {
-                      _validateCode(value);
-                    },
+                    onFieldSubmitted: _validateCode,
                     onChanged: (_) {
                       if (_errorMessage != null) {
                         setState(() {
@@ -383,7 +411,9 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
 
                 const SizedBox(height: 18),
 
-                if (!_showManualEntry && !_isValidating)
+                if (!_showManualEntry &&
+                    !_isValidating &&
+                    !_isRestartingCamera)
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
@@ -405,7 +435,9 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
                     ),
                   ),
 
-                if (_showManualEntry && !_isValidating) ...[
+                if (_showManualEntry &&
+                    !_isValidating &&
+                    !_isRestartingCamera) ...[
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
@@ -467,7 +499,9 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
             onDetect: _handleScan,
             errorBuilder: (context, error) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                _handleCameraError();
+                if (mounted) {
+                  _handleCameraError();
+                }
               });
 
               return const Center(
