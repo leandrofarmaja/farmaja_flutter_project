@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/services/reservation_sound_service.dart';
 import '../../../pharmacies/domain/pharmacy_model.dart';
 import '../providers/pharmacy_dashboard_provider.dart';
 
@@ -28,8 +29,21 @@ class _PharmacyProfileScreenState
   final _neighborhoodController = TextEditingController();
   final _addressController = TextEditingController();
 
+  final ReservationSoundService _soundService =
+      const ReservationSoundService();
+
   bool _formInitialized = false;
   bool _isSaving = false;
+
+  bool _soundEnabled = true;
+  bool _isLoadingSoundPreference = true;
+  bool _isSavingSoundPreference = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSoundPreference();
+  }
 
   @override
   void dispose() {
@@ -40,6 +54,63 @@ class _PharmacyProfileScreenState
     _neighborhoodController.dispose();
     _addressController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadSoundPreference() async {
+    try {
+      final enabled = await _soundService.isEnabled();
+
+      if (!mounted) return;
+
+      setState(() {
+        _soundEnabled = enabled;
+        _isLoadingSoundPreference = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoadingSoundPreference = false;
+      });
+    }
+  }
+
+  Future<void> _changeSoundPreference(bool enabled) async {
+    if (_isSavingSoundPreference) return;
+
+    setState(() {
+      _isSavingSoundPreference = true;
+    });
+
+    try {
+      await _soundService.setEnabled(enabled);
+
+      if (!mounted) return;
+
+      setState(() {
+        _soundEnabled = enabled;
+      });
+
+      _showMessage(
+        enabled
+            ? 'Som de novas reservas activado.'
+            : 'Som de novas reservas desactivado.',
+        isSuccess: true,
+      );
+    } catch (_) {
+      if (!mounted) return;
+
+      _showMessage(
+        'Não foi possível guardar a preferência de som.',
+        isSuccess: false,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSavingSoundPreference = false;
+        });
+      }
+    }
   }
 
   void _initializeForm(PharmacyModel pharmacy) {
@@ -103,8 +174,6 @@ class _PharmacyProfileScreenState
         isSuccess: true,
       );
 
-      // Actualiza os dados do painel sem bloquear a confirmação
-      // da gravação já concluída na base de dados.
       try {
         await ref
             .read(pharmacyDashboardProvider.notifier)
@@ -231,6 +300,124 @@ class _PharmacyProfileScreenState
     );
   }
 
+  Widget _buildSoundSettings() {
+    return Animate(
+      delay: 100.ms,
+      effects: [
+        FadeEffect(duration: 380.ms, curve: Curves.easeOut),
+        SlideEffect(
+          begin: const Offset(0, 0.08),
+          end: Offset.zero,
+          duration: 380.ms,
+          curve: Curves.easeOutCubic,
+        ),
+      ],
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFE5E7EB)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(
+                  Iconsax.notification,
+                  color: AppColors.primary,
+                  size: 24,
+                ),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Notificações de reservas',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF173B57),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Escolha se pretende ouvir um alerta sonoro quando '
+              'chegarem novas reservas à sua farmácia.',
+              style: TextStyle(
+                fontSize: 13,
+                color: Colors.black54,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 12),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: _soundEnabled,
+              onChanged: _isLoadingSoundPreference ||
+                      _isSavingSoundPreference
+                  ? null
+                  : _changeSoundPreference,
+              activeTrackColor: AppColors.primary,
+              secondary: Icon(
+                _soundEnabled
+                    ? Iconsax.volume_high
+                    : Iconsax.volume_cross,
+                color: AppColors.primary,
+              ),
+              title: const Text(
+                'Som de novas reservas',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF173B57),
+                ),
+              ),
+              subtitle: Text(
+                _isLoadingSoundPreference
+                    ? 'A carregar preferência...'
+                    : _isSavingSoundPreference
+                        ? 'A guardar...'
+                        : _soundEnabled
+                            ? 'Alerta sonoro activado'
+                            : 'Alerta sonoro desactivado',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Colors.black54,
+                ),
+              ),
+            ),
+            const Divider(height: 12),
+            const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Iconsax.info_circle,
+                  size: 17,
+                  color: Color(0xFF15803D),
+                ),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Desactivar o som não desactiva as notificações '
+                    'visuais nem a recepção de novas reservas.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.black54,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final dashboardState = ref.watch(pharmacyDashboardProvider);
@@ -305,124 +492,128 @@ class _PharmacyProfileScreenState
                   ),
                 ],
                 child: Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFE5E7EB)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(
-                          Iconsax.shop,
-                          color: AppColors.primary,
-                          size: 25,
-                        ),
-                        SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Dados da farmácia',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF173B57),
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFFE5E7EB)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(
+                            Iconsax.shop,
+                            color: AppColors.primary,
+                            size: 25,
+                          ),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Dados da farmácia',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF173B57),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Mantenha as informações da sua farmácia actualizadas.',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Colors.black54,
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 24),
-                    _buildField(
-                      label: 'Nome da farmácia',
-                      hint: 'Nome da farmácia',
-                      controller: _nameController,
-                      icon: Iconsax.shop,
-                    ),
-                    _buildField(
-                      label: 'Telefone',
-                      hint: 'Número de telefone',
-                      controller: _phoneController,
-                      icon: Icons.phone_outlined,
-                      keyboardType: TextInputType.phone,
-                    ),
-                    _buildField(
-                      label: 'Província',
-                      hint: 'Província',
-                      controller: _provinceController,
-                      icon: Icons.map_outlined,
-                    ),
-                    _buildField(
-                      label: 'Município',
-                      hint: 'Município',
-                      controller: _municipalityController,
-                      icon: Iconsax.location,
-                    ),
-                    _buildField(
-                      label: 'Bairro',
-                      hint: 'Bairro',
-                      controller: _neighborhoodController,
-                      icon: Iconsax.location,
-                    ),
-                    _buildField(
-                      label: 'Endereço',
-                      hint: 'Rua, número ou referência',
-                      controller: _addressController,
-                      icon: Icons.home_outlined,
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 54,
-                      child: ElevatedButton.icon(
-                        onPressed: _isSaving
-                            ? null
-                            : () => _saveProfile(pharmacy),
-                        icon: _isSaving
-                            ? const SizedBox(
-                                width: 19,
-                                height: 19,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.save_outlined),
-                        label: Text(
-                          _isSaving ? 'A guardar...' : 'Guardar alterações',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
-                          ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          disabledBackgroundColor: Colors.grey,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          elevation: 0,
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Mantenha as informações da sua farmácia actualizadas.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Colors.black54,
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 24),
+                      _buildField(
+                        label: 'Nome da farmácia',
+                        hint: 'Nome da farmácia',
+                        controller: _nameController,
+                        icon: Iconsax.shop,
+                      ),
+                      _buildField(
+                        label: 'Telefone',
+                        hint: 'Número de telefone',
+                        controller: _phoneController,
+                        icon: Icons.phone_outlined,
+                        keyboardType: TextInputType.phone,
+                      ),
+                      _buildField(
+                        label: 'Província',
+                        hint: 'Província',
+                        controller: _provinceController,
+                        icon: Icons.map_outlined,
+                      ),
+                      _buildField(
+                        label: 'Município',
+                        hint: 'Município',
+                        controller: _municipalityController,
+                        icon: Iconsax.location,
+                      ),
+                      _buildField(
+                        label: 'Bairro',
+                        hint: 'Bairro',
+                        controller: _neighborhoodController,
+                        icon: Iconsax.location,
+                      ),
+                      _buildField(
+                        label: 'Endereço',
+                        hint: 'Rua, número ou referência',
+                        controller: _addressController,
+                        icon: Icons.home_outlined,
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 54,
+                        child: ElevatedButton.icon(
+                          onPressed: _isSaving
+                              ? null
+                              : () => _saveProfile(pharmacy),
+                          icon: _isSaving
+                              ? const SizedBox(
+                                  width: 19,
+                                  height: 19,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.save_outlined),
+                          label: Text(
+                            _isSaving
+                                ? 'A guardar...'
+                                : 'Guardar alterações',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: Colors.white,
+                            disabledBackgroundColor: Colors.grey,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            elevation: 0,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              ),
+              const SizedBox(height: 20),
+              _buildSoundSettings(),
               const SizedBox(height: 20),
               Animate(
-                delay: 60.ms,
+                delay: 160.ms,
                 effects: [
                   FadeEffect(duration: 380.ms, curve: Curves.easeOut),
                   SlideEffect(
@@ -433,17 +624,17 @@ class _PharmacyProfileScreenState
                   ),
                 ],
                 child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  'A fotografia da farmácia e a localização GPS serão '
-                  'integradas numa etapa posterior.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.black54,
-                    height: 1.5,
+                  padding: EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    'A fotografia da farmácia e a localização GPS serão '
+                    'integradas numa etapa posterior.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.black54,
+                      height: 1.5,
+                    ),
                   ),
                 ),
-              ),
               ),
             ],
           ),
