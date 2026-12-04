@@ -1,3 +1,4 @@
+
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -70,13 +71,10 @@ class PharmacyDashboardState {
 
   int get daysUntilPaymentDue => pharmacyDetails?.daysUntilPaymentDue ?? 0;
 
+  // Apenas reservas no estado oficial "Levantada"
+  // são consideradas vendas concluídas.
   bool _isCompleted(ReservationModel reservation) {
-    final status = reservation.status.trim().toLowerCase();
-
-    return status == 'completed' ||
-        status == 'levantada' ||
-        status == 'resgatado' ||
-        status == 'entregue';
+    return reservation.status.trim().toLowerCase() == 'levantada';
   }
 
   bool _isActive(ReservationModel reservation) {
@@ -576,8 +574,10 @@ class PharmacyDashboardNotifier
   ///
   /// Exige:
   /// - Reserva pertencente à farmácia autenticada.
-  /// - QR Code previamente validado.
   /// - Estado actual da reserva igual a Pago.
+  /// - Confirmação do pagamento do cliente.
+  /// - Confirmação de pagamento da farmácia.
+  /// - QR Code previamente validado.
   Future<void> confirmarLevantamento(
     String reservationId,
   ) async {
@@ -611,6 +611,14 @@ class PharmacyDashboardNotifier
       throw Exception(
         'A reserva ainda não está validada para levantamento.',
       );
+    }
+
+    if (reservation.clienteConfirmouPagamentoEm == null) {
+      throw Exception('O cliente ainda não confirmou o pagamento.');
+    }
+
+    if (reservation.farmaciaConfirmouPagamentoEm == null) {
+      throw Exception('A farmácia ainda não confirmou o pagamento.');
     }
 
     if (reservation.qrValidadoEm == null) {
@@ -935,10 +943,10 @@ class PharmacyDashboardNotifier
         throw Exception('Introduz um código de reserva válido.');
       }
 
-      // A validação presencial confirma operacionalmente o pagamento
-      // e altera o estado da reserva para Pago.
+      // A validação do código QR regista apenas a validação presencial.
+      // Não confirma o pagamento nem altera o estado da reserva.
+      // O pagamento exige confirmação independente do cliente e da farmácia.
       // O levantamento físico continua a exigir confirmação separada.
-      // O Realtime actualizará a lista após a alteração no Supabase.
       return await _dbService.validateReservationByQrCode(
         normalizedCode,
       );
