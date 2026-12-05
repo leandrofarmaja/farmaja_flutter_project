@@ -24,6 +24,7 @@ class AdminSubscriptionState {
   final Map<String, PharmacySalesSummary> salesByPharmacy;
   final bool isLoading;
   final String? error;
+  final String? salesError;
 
   AdminSubscriptionState({
     this.pharmacies = const [],
@@ -32,6 +33,7 @@ class AdminSubscriptionState {
     this.salesByPharmacy = const {},
     this.isLoading = false,
     this.error,
+    this.salesError,
   });
 
   AdminSubscriptionState copyWith({
@@ -41,7 +43,9 @@ class AdminSubscriptionState {
     Map<String, PharmacySalesSummary>? salesByPharmacy,
     bool? isLoading,
     String? error,
+    String? salesError,
     bool clearError = false,
+    bool clearSalesError = false,
   }) {
     return AdminSubscriptionState(
       pharmacies: pharmacies ?? this.pharmacies,
@@ -50,6 +54,8 @@ class AdminSubscriptionState {
       salesByPharmacy: salesByPharmacy ?? this.salesByPharmacy,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
+      salesError:
+          clearSalesError ? null : (salesError ?? this.salesError),
     );
   }
 
@@ -71,8 +77,7 @@ class AdminSubscriptionState {
   double get confirmedPaymentsValue =>
       _indicatorDouble('valor_pagamentos_confirmados_kwanza');
 
-  int get totalConfirmedSales =>
-      salesByPharmacy.values.fold(
+  int get totalConfirmedSales => salesByPharmacy.values.fold(
         0,
         (total, item) => total + item.confirmedSales,
       );
@@ -159,6 +164,8 @@ class AdminSubscriptionNotifier
     state = state.copyWith(
       isLoading: true,
       clearError: true,
+      clearSalesError: true,
+      salesByPharmacy: const {},
     );
 
     String? pharmacyError;
@@ -248,10 +255,16 @@ class AdminSubscriptionNotifier
 
       state = state.copyWith(
         salesByPharmacy: groupedSales,
+        clearSalesError: true,
       );
     } catch (e) {
       salesError =
           'Não foi possível carregar as vendas confirmadas por farmácia: $e';
+
+      state = state.copyWith(
+        salesError: salesError,
+        salesByPharmacy: const {},
+      );
     }
 
     final errors = <String>[
