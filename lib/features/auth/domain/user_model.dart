@@ -9,6 +9,7 @@ class UserModel {
   final String? insuranceProvider;
   final String role;
   final String? pharmacyName;
+  final String? avatarPath;
 
   UserModel({
     required this.id,
@@ -20,6 +21,7 @@ class UserModel {
     this.insuranceProvider,
     this.role = '',
     this.pharmacyName,
+    this.avatarPath,
   });
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
@@ -43,12 +45,11 @@ class UserModel {
       pharmacyName:
           (json['pharmacy_name'] ?? json['pharmacyName'])
               ?.toString(),
+      avatarPath: json['avatar_path']?.toString(),
     );
   }
 
   /// Representação completa para leitura e uso interno.
-  /// Não utilizar este mapa directamente para actualizar
-  /// o perfil do utilizador na base de dados.
   Map<String, dynamic> toJson() {
     return {
       'id': id,
@@ -60,11 +61,11 @@ class UserModel {
       'insurance_provider': insuranceProvider,
       'role': role,
       'pharmacy_name': pharmacyName,
+      'avatar_path': avatarPath,
     };
   }
 
-  /// Apenas os campos que o utilizador pode actualizar
-  /// segundo as permissões actuais da tabela profiles.
+  /// Campos editáveis do perfil.
   Map<String, dynamic> toEditableProfileJson() {
     return {
       'full_name': fullName,
@@ -72,6 +73,7 @@ class UserModel {
       'province': province,
       'district': district,
       'insurance_provider': insuranceProvider,
+      'avatar_path': avatarPath,
     };
   }
 }
