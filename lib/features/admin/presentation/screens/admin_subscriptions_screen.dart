@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -56,6 +57,10 @@ class _AdminSubscriptionsScreenState
           'Actualize o painel para confirmar.';
     }
     return operation;
+  }
+
+  String _formatKz(num value) {
+    return '${value.toStringAsFixed(0)} Kz';
   }
 
   // ============================================================
@@ -126,7 +131,7 @@ class _AdminSubscriptionsScreenState
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
-                                        initialValue: selectedStatus,
+                    initialValue: selectedStatus,
                     items: const [
                       DropdownMenuItem(
                         value: 'trial',
@@ -163,7 +168,7 @@ class _AdminSubscriptionsScreenState
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
                     DropdownButtonFormField<int>(
-                                            initialValue: extendMonths,
+                      initialValue: extendMonths,
                       items: const [
                         DropdownMenuItem(
                           value: 1,
@@ -242,7 +247,7 @@ class _AdminSubscriptionsScreenState
                                   customDueDate: newDueDate,
                                 );
 
-                                                        if (!mounted || !dialogContext.mounted) return;
+                            if (!mounted || !dialogContext.mounted) return;
 
                             final currentState =
                                 ref.read(adminSubscriptionProvider);
@@ -328,7 +333,7 @@ class _AdminSubscriptionsScreenState
                         'Comprovativo inválido ou valor incorreto',
                       );
 
-                if (!mounted) return;
+                if (!mounted || !dialogContext.mounted) return;
 
                 final currentState =
                     ref.read(adminSubscriptionProvider);
@@ -738,6 +743,80 @@ class _AdminSubscriptionsScreenState
   }
 
   // ============================================================
+  // RESUMO DE VENDAS POR FARMÁCIA
+  // ============================================================
+
+  Widget _buildPharmacySalesSummary(
+    AdminSubscriptionState state,
+    PharmacyModel pharm,
+  ) {
+    final sales = state.salesByPharmacy[pharm.id];
+
+    final confirmedSales = sales?.confirmedSales ?? 0;
+    final confirmedValue = sales?.confirmedValueKz ?? 0;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFF16A34A).withValues(alpha: 0.20),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: const Color(0xFF16A34A).withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(
+              Icons.trending_up_rounded,
+              color: Color(0xFF15803D),
+              size: 21,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Vendas confirmadas pelo FARCLIK',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF166534),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '$confirmedSales ${confirmedSales == 1 ? 'venda' : 'vendas'} '
+                  '• ${_formatKz(confirmedValue)}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF15803D),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Icon(
+            Icons.verified_rounded,
+            color: Color(0xFF16A34A),
+            size: 20,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
   // SEPARADOR FARMÁCIAS
   // ============================================================
 
@@ -766,6 +845,41 @@ class _AdminSubscriptionsScreenState
       padding: EdgeInsets.zero,
       children: [
         _buildOverviewIndicators(state),
+
+        if (state.salesError != null &&
+            state.salesError!.trim().isNotEmpty)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.orange.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: Colors.orange.shade200,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  color: Colors.orange.shade900,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Não foi possível carregar os indicadores de vendas. '
+                    'Verifique as permissões de leitura da tabela de reservas. '
+                    'Detalhe: ${state.salesError}',
+                    style: TextStyle(
+                      color: Colors.orange.shade900,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
         Container(
           margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
           padding: const EdgeInsets.all(10),
@@ -879,92 +993,98 @@ class _AdminSubscriptionsScreenState
           ...filtered.map((pharm) {
             return Card(
               margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: _getStatusColor(
-                    pharm.subscriptionStatus,
-                  ).withValues(alpha: 0.15),
-                  child: Icon(
-                    _getStatusIcon(pharm.subscriptionStatus),
-                    color: _getStatusColor(pharm.subscriptionStatus),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: _getStatusColor(
+                      pharm.subscriptionStatus,
+                    ).withValues(alpha: 0.15),
+                    child: Icon(
+                      _getStatusIcon(pharm.subscriptionStatus),
+                      color: _getStatusColor(pharm.subscriptionStatus),
+                    ),
                   ),
-                ),
-                title: Text(
-                  pharm.name,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${pharm.province} • ${pharm.district}'),
-                    if (pharm.subscriptionStatus == 'trial')
-                      Text(
-                        'Trial de 3 Meses: Restam '
-                        '${pharm.daysLeftInTrial} dias',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.blue,
-                          fontWeight: FontWeight.bold,
+                  title: Text(
+                    pharm.name,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('${pharm.province} • ${pharm.district}'),
+                      if (pharm.subscriptionStatus == 'trial')
+                        Text(
+                          'Trial de 3 Meses: Restam '
+                          '${pharm.daysLeftInTrial} dias',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.blue,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        )
+                      else if (pharm.subscriptionStatus == 'active')
+                        Text(
+                          'Próximo Pagamento: em '
+                          '${pharm.daysUntilPaymentDue} dias '
+                          '(15.000 Kz/mês)',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.green,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        )
+                      else
+                        const Text(
+                          'Subscrição Expirada / Acesso Suspenso',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.red,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                      )
-                    else if (pharm.subscriptionStatus == 'active')
-                      Text(
-                        'Próximo Pagamento: em '
-                        '${pharm.daysUntilPaymentDue} dias '
-                        '(15.000 Kz/mês)',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.green,
-                          fontWeight: FontWeight.bold,
+
+                      _buildPharmacySalesSummary(state, pharm),
+                    ],
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
                         ),
-                      )
-                    else
-                      const Text(
-                        'Subscrição Expirada / Acesso Suspenso',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.red,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                  ],
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _getStatusColor(
-                          pharm.subscriptionStatus,
-                        ).withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        _getStatusLabel(pharm.subscriptionStatus),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
+                        decoration: BoxDecoration(
                           color: _getStatusColor(
                             pharm.subscriptionStatus,
+                          ).withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _getStatusLabel(pharm.subscriptionStatus),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: _getStatusColor(
+                              pharm.subscriptionStatus,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      icon: const Icon(
-                        Icons.edit_note_rounded,
-                        color: AppColors.primary,
+                      IconButton(
+                        icon: const Icon(
+                          Icons.edit_note_rounded,
+                          color: AppColors.primary,
+                        ),
+                        tooltip: 'Gerir Subscrição',
+                        onPressed: () {
+                          _showChangeStatusDialog(pharm);
+                        },
                       ),
-                      tooltip: 'Gerir Subscrição',
-                      onPressed: () {
-                        _showChangeStatusDialog(pharm);
-                      },
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             );
