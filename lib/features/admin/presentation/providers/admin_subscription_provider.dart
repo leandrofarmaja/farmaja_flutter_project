@@ -5,10 +5,23 @@ import '../../../../core/services/supabase_database_service.dart';
 import '../../../pharmacies/domain/pharmacy_model.dart';
 import '../../../pharmacies/domain/pharmacy_payment_model.dart';
 
+class PharmacySalesSummary {
+  final String pharmacyId;
+  final int confirmedSales;
+  final double confirmedValueKz;
+
+  const PharmacySalesSummary({
+    required this.pharmacyId,
+    required this.confirmedSales,
+    required this.confirmedValueKz,
+  });
+}
+
 class AdminSubscriptionState {
   final List<PharmacyModel> pharmacies;
   final List<PharmacyPaymentModel> payments;
   final Map<String, dynamic> indicators;
+  final Map<String, PharmacySalesSummary> salesByPharmacy;
   final bool isLoading;
   final String? error;
 
@@ -16,6 +29,7 @@ class AdminSubscriptionState {
     this.pharmacies = const [],
     this.payments = const [],
     this.indicators = const {},
+    this.salesByPharmacy = const {},
     this.isLoading = false,
     this.error,
   });
@@ -24,6 +38,7 @@ class AdminSubscriptionState {
     List<PharmacyModel>? pharmacies,
     List<PharmacyPaymentModel>? payments,
     Map<String, dynamic>? indicators,
+    Map<String, PharmacySalesSummary>? salesByPharmacy,
     bool? isLoading,
     String? error,
     bool clearError = false,
@@ -32,6 +47,7 @@ class AdminSubscriptionState {
       pharmacies: pharmacies ?? this.pharmacies,
       payments: payments ?? this.payments,
       indicators: indicators ?? this.indicators,
+      salesByPharmacy: salesByPharmacy ?? this.salesByPharmacy,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
     );
@@ -54,6 +70,27 @@ class AdminSubscriptionState {
 
   double get confirmedPaymentsValue =>
       _indicatorDouble('valor_pagamentos_confirmados_kwanza');
+
+  int get totalConfirmedSales =>
+      salesByPharmacy.values.fold(
+        0,
+        (total, item) => total + item.confirmedSales,
+      );
+
+  double get totalConfirmedSalesValue =>
+      salesByPharmacy.values.fold(
+        0.0,
+        (total, item) => total + item.confirmedValueKz,
+      );
+
+  PharmacySalesSummary salesForPharmacy(String pharmacyId) {
+    return salesByPharmacy[pharmacyId] ??
+        PharmacySalesSummary(
+          pharmacyId: pharmacyId,
+          confirmedSales: 0,
+          confirmedValueKz: 0,
+        );
+  }
 
   int get activeCount => _indicatorInt(
         'farmacias_activas',
@@ -112,18 +149,10 @@ class AdminSubscriptionNotifier
     loadAdminData();
   }
 
-  /// Carrega os dados administrativos.
-  ///
-  /// Cada fonte é carregada independentemente.
-  /// Uma falha não impede a tentativa de carregar as restantes.
   Future<void> loadAdminData() async {
     await _reloadAdminData();
   }
 
-  /// Devolve true apenas quando todas as fontes foram actualizadas.
-  ///
-  /// Se uma operação anterior já tiver sido gravada, uma falha
-  /// nesta recarga não invalida o sucesso dessa operação.
   Future<bool> _reloadAdminData({
     String? completedOperation,
   }) async {
@@ -135,6 +164,7 @@ class AdminSubscriptionNotifier
     String? pharmacyError;
     String? paymentError;
     String? indicatorError;
+    String? salesError;
 
     // 1. Carregar farmácias.
     try {
@@ -163,7 +193,7 @@ class AdminSubscriptionNotifier
           'Os pagamentos de subscrições não estão disponíveis: $e';
     }
 
-    // 3. Carregar indicadores administrativos.
+    // 3. Carregar indicadores administrativos existentes.
     try {
       final result = await _dbService.client.rpc(
         'farclik_obter_indicadores_admin',
@@ -183,10 +213,52 @@ class AdminSubscriptionNotifier
           'Não foi possível carregar os indicadores: $e';
     }
 
+    // 4. Carregar vendas confirmadas individualmente por farmácia.
+    try {
+      final result = await _dbService.client
+          .from('reservas')
+          .select('farmacia_id, preco_kwanza')
+          .eq('status', 'Levantada')
+          .not('cliente_confirmou_pagamento_em', 'is', null)
+          .not('farmacia_confirmou_pagamento_em', 'is', null);
+
+      final groupedSales = <String, PharmacySalesSummary>{};
+
+      for (final row in result) {
+        final pharmacyId = row['farmacia_id']?.toString();
+
+        if (pharmacyId == null || pharmacyId.isEmpty) {
+          continue;
+        }
+
+        final priceValue = row['preco_kwanza'];
+        final price = priceValue is num
+            ? priceValue.toDouble()
+            : double.tryParse(priceValue?.toString() ?? '') ?? 0.0;
+
+        final previous = groupedSales[pharmacyId];
+
+        groupedSales[pharmacyId] = PharmacySalesSummary(
+          pharmacyId: pharmacyId,
+          confirmedSales: (previous?.confirmedSales ?? 0) + 1,
+          confirmedValueKz:
+              (previous?.confirmedValueKz ?? 0.0) + price,
+        );
+      }
+
+      state = state.copyWith(
+        salesByPharmacy: groupedSales,
+      );
+    } catch (e) {
+      salesError =
+          'Não foi possível carregar as vendas confirmadas por farmácia: $e';
+    }
+
     final errors = <String>[
       if (pharmacyError != null) pharmacyError,
       if (paymentError != null) paymentError,
       if (indicatorError != null) indicatorError,
+      if (salesError != null) salesError,
     ];
 
     String? finalError;
@@ -212,7 +284,6 @@ class AdminSubscriptionNotifier
     return errors.isEmpty;
   }
 
-  /// Aprovação de pagamentos de subscrições.
   Future<bool> approvePayment(
     String paymentId,
     String pharmacyId,
@@ -231,8 +302,6 @@ class AdminSubscriptionNotifier
         completedOperation: 'A aprovação do pagamento',
       );
 
-      // A escrita foi concluída. Uma falha na recarga
-      // não transforma a operação numa falha.
       return true;
     } on UnsupportedError catch (e) {
       state = state.copyWith(
@@ -248,7 +317,6 @@ class AdminSubscriptionNotifier
     }
   }
 
-  /// Rejeição de pagamentos de subscrições.
   Future<bool> rejectPayment(
     String paymentId,
     String? reason,
@@ -280,7 +348,6 @@ class AdminSubscriptionNotifier
     }
   }
 
-  /// Alteração do estado da subscrição de uma farmácia.
   Future<bool> setPharmacyStatus(
     String pharmacyId,
     String status, {
