@@ -1,4 +1,3 @@
-
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -206,9 +205,9 @@ class _PharmacyDashboardScreenState
       _showMessage(failureMessage, isError: true);
       return false;
     } catch (e) {
-      if (!mounted) return false;
-
-      _showMessage('$failureMessage Detalhe: $e', isError: true);
+      if (mounted) {
+        _showMessage('$failureMessage Detalhe: $e', isError: true);
+      }
       return false;
     }
   }
@@ -974,7 +973,7 @@ class _PharmacyDashboardScreenState
   }
 
   DateTime _getReservationDate(ReservationModel reservation) {
-    return reservation.reservationDate.toLocal();
+    return DateTime.parse(reservation.reservationDate).toLocal();
   }
 
   DateTime _getStatsPeriodStart(DateTime now) {
