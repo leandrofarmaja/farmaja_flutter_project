@@ -517,17 +517,28 @@ class HomeScreen extends ConsumerWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 82,
-            height: 82,
-            decoration: const BoxDecoration(
-              color: Color(0xFFEAF5ED),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              LucideIcons.pill,
-              size: 38,
-              color: _blue,
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: Image.asset(
+              _healthImage,
+              width: 100,
+              height: 100,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) {
+                return Container(
+                  width: 82,
+                  height: 82,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFEAF5ED),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    LucideIcons.pill,
+                    size: 38,
+                    color: _blue,
+                  ),
+                );
+              },
             ),
           ),
           const SizedBox(height: 18),
@@ -548,19 +559,6 @@ class HomeScreen extends ConsumerWidget {
             style: _textStyle(
               size: 11,
               color: _muted,
-            ),
-          ),
-          const SizedBox(height: 22),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(15),
-            child: Image.asset(
-              _healthImage,
-              height: 115,
-              width: 155,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) {
-                return const SizedBox.shrink();
-              },
             ),
           ),
         ],
@@ -616,7 +614,6 @@ class _MedicineCard extends StatelessWidget {
 
   static const Color _navy = Color(0xFF173B57);
   static const Color _green = Color(0xFF16A34A);
-  static const Color _blue = Color(0xFF0284C7);
   static const Color _muted = Color(0xFF687984);
 
   @override
@@ -831,6 +828,9 @@ class _MedicineImage extends StatelessWidget {
 class _MedicineImageFallback extends StatelessWidget {
   const _MedicineImageFallback();
 
+  static const String _fallbackImage =
+      'assets/images/Ilustração_3d_saude.jpg';
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -840,11 +840,22 @@ class _MedicineImageFallback extends StatelessWidget {
         color: const Color(0xFFEAF5ED),
         borderRadius: BorderRadius.circular(14),
       ),
-      child: const Center(
-        child: Icon(
-          LucideIcons.pill,
-          color: Color(0xFF0284C7),
-          size: 32,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Image.asset(
+          _fallbackImage,
+          width: 76,
+          height: 76,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) {
+            return const Center(
+              child: Icon(
+                LucideIcons.pill,
+                color: Color(0xFF0284C7),
+                size: 32,
+              ),
+            );
+          },
         ),
       ),
     );
