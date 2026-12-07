@@ -1,4 +1,3 @@
-
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -33,7 +32,6 @@ const String _kProfessional = 'assets/images/esmy_foto.jpg';
 // Dicionário oficial de ícones
 // ---------------------------------------------------------------------------
 
-const Color _kYellow = Color(0xFFF59E0B);
 const Color _kOrange = Color(0xFFF97316);
 final Color _kBlue = Colors.blue.shade700;
 const Color _kGreen = AppColors.primary;
