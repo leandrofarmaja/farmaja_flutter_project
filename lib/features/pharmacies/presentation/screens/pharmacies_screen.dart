@@ -1,3 +1,4 @@
+
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
@@ -8,7 +9,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../../core/constants/app_colors.dart';
 import '../../domain/pharmacy_model.dart';
 import '../../../reviews/presentation/widgets/pharmacy_reviews_list_widget.dart';
 import '../providers/pharmacies_provider.dart';
@@ -19,7 +19,6 @@ class PharmaciesScreen extends ConsumerWidget {
   static const Color _navy = Color(0xFF173B57);
   static const Color _green = Color(0xFF16A34A);
   static const Color _muted = Color(0xFF64748B);
-  static const Color _border = Color(0xFFE5EEE8);
 
   TextStyle _textStyle({
     double size = 13,
@@ -816,11 +815,9 @@ class _PharmaciesError extends StatelessWidget {
 
 class _PharmacyImage extends StatefulWidget {
   final String imagePath;
-  final double size;
 
   const _PharmacyImage({
     required this.imagePath,
-    this.size = 76,
   });
 
   @override
@@ -828,6 +825,8 @@ class _PharmacyImage extends StatefulWidget {
 }
 
 class _PharmacyImageState extends State<_PharmacyImage> {
+  static const double _size = 76;
+
   Future<String?>? _imageUrlFuture;
 
   @override
@@ -865,8 +864,8 @@ class _PharmacyImageState extends State<_PharmacyImage> {
 
   Widget _fallback() {
     return Container(
-      width: widget.size,
-      height: widget.size,
+      width: _size,
+      height: _size,
       decoration: BoxDecoration(
         color: const Color(0xFFDCFCE7),
         borderRadius: BorderRadius.circular(17),
@@ -886,8 +885,8 @@ class _PharmacyImageState extends State<_PharmacyImage> {
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return Container(
-            width: widget.size,
-            height: widget.size,
+            width: _size,
+            height: _size,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: const Color(0xFFF2F8F4),
@@ -914,8 +913,8 @@ class _PharmacyImageState extends State<_PharmacyImage> {
           borderRadius: BorderRadius.circular(17),
           child: Image.network(
             url,
-            width: widget.size,
-            height: widget.size,
+            width: _size,
+            height: _size,
             fit: BoxFit.cover,
             errorBuilder: (context, error, stackTrace) => _fallback(),
           ),
