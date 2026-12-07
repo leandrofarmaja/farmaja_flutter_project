@@ -71,10 +71,14 @@ class PharmacyDashboardState {
 
   int get daysUntilPaymentDue => pharmacyDetails?.daysUntilPaymentDue ?? 0;
 
-  // Apenas reservas no estado oficial "Levantada"
-  // são consideradas vendas concluídas.
+  /// Uma venda só é concluída quando:
+  /// - A reserva está no estado Levantada.
+  /// - O cliente confirmou o pagamento.
+  /// - A farmácia confirmou o pagamento.
   bool _isCompleted(ReservationModel reservation) {
-    return reservation.status.trim().toLowerCase() == 'levantada';
+    return reservation.status.trim().toLowerCase() == 'levantada' &&
+        reservation.clienteConfirmouPagamentoEm != null &&
+        reservation.farmaciaConfirmouPagamentoEm != null;
   }
 
   bool _isActive(ReservationModel reservation) {
@@ -126,6 +130,11 @@ class PharmacyDashboardNotifier
   bool _reservationRefreshRequested = false;
   bool _loadingDashboard = false;
 
+  // Garante que pedidos de actualização durante um carregamento
+  // sejam executados depois de terminar o carregamento actual.
+  bool _dashboardRefreshRequested = false;
+  bool _dashboardRefreshSilent = true;
+
   // Impede que respostas antigas do contador substituam as mais recentes.
   int _unreadCountRequestId = 0;
 
@@ -135,15 +144,40 @@ class PharmacyDashboardNotifier
     loadDashboardData();
   }
 
-  /// Carrega o painel. Ignora pedidos se já houver um carregamento em curso.
+  /// Carrega o painel.
+  ///
+  /// Se já existir um carregamento, regista um novo pedido
+  /// para ser executado assim que o actual terminar.
+  ///
   /// Com [silent] = true mantém o conteúdo visível.
   Future<void> loadDashboardData({bool silent = false}) async {
-    if (!mounted || _loadingDashboard) return;
+    if (!mounted) return;
+
+    if (_loadingDashboard) {
+      _dashboardRefreshRequested = true;
+
+      // Um pedido não silencioso tem prioridade.
+      _dashboardRefreshSilent =
+          _dashboardRefreshSilent && silent;
+
+      return;
+    }
 
     _loadingDashboard = true;
 
+    var nextSilent = silent;
+
     try {
-      await _loadDashboardDataInternal(silent: silent);
+      do {
+        _dashboardRefreshRequested = false;
+        _dashboardRefreshSilent = true;
+
+        await _loadDashboardDataInternal(silent: nextSilent);
+
+        if (!mounted) return;
+
+        nextSilent = _dashboardRefreshSilent;
+      } while (_dashboardRefreshRequested && mounted);
     } finally {
       _loadingDashboard = false;
     }
@@ -314,7 +348,8 @@ class PharmacyDashboardNotifier
       do {
         _reservationRefreshRequested = false;
 
-        final reservations = await _dbService.getAllReservationsForPharmacy();
+        final reservations =
+            await _dbService.getAllReservationsForPharmacy();
 
         if (!mounted) return;
         if (state.pharmacyDetails?.id != pharmacyId) return;
@@ -364,8 +399,6 @@ class PharmacyDashboardNotifier
     try {
       if (state.pharmacyDetails?.id != pharmacyId) return;
 
-      // Regista primeiro o canal Realtime para reduzir a janela
-      // entre a consulta inicial e a recepção de novas notificações.
       final channel = _notificationService.subscribeToNewNotifications(
         pharmacyId: pharmacyId,
         onInsert: (PostgresChangePayload payload) {
@@ -461,7 +494,6 @@ class PharmacyDashboardNotifier
   }
 
   Future<void> _removeNotificationSubscription() async {
-    // Invalida consultas de contador que ainda estejam em curso.
     _unreadCountRequestId++;
 
     final channel = _notificationChannel;
@@ -749,8 +781,9 @@ class PharmacyDashboardNotifier
 
       if (!mounted) return false;
 
-      unawaited(_refreshMedicinesAfterMutation());
-      return true;
+      await _refreshMedicinesAfterMutation();
+
+      return mounted;
     } on TimeoutException {
       if (!mounted) return false;
 
@@ -810,8 +843,9 @@ class PharmacyDashboardNotifier
 
       if (!mounted) return false;
 
-      unawaited(_refreshMedicinesAfterMutation());
-      return true;
+      await _refreshMedicinesAfterMutation();
+
+      return mounted;
     } on TimeoutException {
       if (!mounted) return false;
 
@@ -855,7 +889,7 @@ class PharmacyDashboardNotifier
       );
 
       await loadDashboardData();
-      return true;
+      return mounted;
     } on UnsupportedError {
       if (!mounted) return false;
 
@@ -892,7 +926,7 @@ class PharmacyDashboardNotifier
       );
 
       await loadDashboardData();
-      return true;
+      return mounted;
     } on UnsupportedError {
       if (!mounted) return false;
 
@@ -916,7 +950,7 @@ class PharmacyDashboardNotifier
       await _dbService.deleteMedicine(medicineId);
 
       await loadDashboardData();
-      return true;
+      return mounted;
     } on UnsupportedError {
       if (!mounted) return false;
 
@@ -981,7 +1015,7 @@ class PharmacyDashboardNotifier
       );
 
       await loadDashboardData();
-      return true;
+      return mounted;
     } on UnsupportedError {
       if (!mounted) return false;
 
