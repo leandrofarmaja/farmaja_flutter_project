@@ -7,7 +7,6 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
-import '../../../../core/constants/app_colors.dart';
 import '../providers/medicines_provider.dart';
 
 class HomeScreen extends ConsumerWidget {
