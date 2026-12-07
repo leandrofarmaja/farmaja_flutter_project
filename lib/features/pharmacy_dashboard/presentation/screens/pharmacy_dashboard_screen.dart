@@ -1,3 +1,4 @@
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -92,11 +93,18 @@ class _PharmacyDashboardScreenState
   }
 
   void _handleTabChange() {
+    if (_tabController.indexIsChanging) return;
     if (_tabController.index == _lastTabIndex) return;
 
-    _lastTabIndex = _tabController.index;
+    final newIndex = _tabController.index;
 
-    if (_tabController.index == 2) {
+    if (!mounted) return;
+
+    setState(() {
+      _lastTabIndex = newIndex;
+    });
+
+    if (newIndex == 2) {
       ref
           .read(pharmacyDashboardProvider.notifier)
           .markReservationNotificationsAsRead();
@@ -704,7 +712,8 @@ class _PharmacyDashboardScreenState
               ),
         floatingActionButton:
             (state.isLoading && state.pharmacyDetails == null) ||
-                    state.isBlockedOrExpired
+                    state.isBlockedOrExpired ||
+                    _tabController.index != 1
                 ? null
                 : FloatingActionButton.extended(
                     onPressed: () => _showAddEditMedicineModal(),
@@ -968,12 +977,22 @@ class _PharmacyDashboardScreenState
     }
   }
 
-  bool _isCompleted(String status) {
-    return status.trim().toLowerCase() == 'levantada';
+  /// Uma venda só é concluída quando a reserva foi levantada e
+  /// cliente e farmácia confirmaram o pagamento.
+  bool _isCompleted(ReservationModel reservation) {
+    return reservation.status.trim().toLowerCase() == 'levantada' &&
+        reservation.clienteConfirmouPagamentoEm != null &&
+        reservation.farmaciaConfirmouPagamentoEm != null;
   }
 
-  DateTime _getReservationDate(ReservationModel reservation) {
-    return DateTime.parse(reservation.reservationDate).toLocal();
+  /// Converte a data da reserva de forma segura.
+  /// Datas inválidas são ignoradas nas estatísticas.
+  DateTime? _getReservationDate(ReservationModel reservation) {
+    try {
+      return DateTime.parse(reservation.reservationDate).toLocal();
+    } catch (_) {
+      return null;
+    }
   }
 
   DateTime _getStatsPeriodStart(DateTime now) {
@@ -1011,12 +1030,14 @@ class _PharmacyDashboardScreenState
     final periodStart = _getStatsPeriodStart(now);
     final periodEnd = _getStatsPeriodEnd(periodStart);
 
-    // Apenas reservas efectivamente levantadas podem ser contabilizadas.
+    // Só são contabilizadas vendas levantadas com ambas as confirmações.
     // A data de referência é a data em que a reserva foi criada.
     final registeredSalesInPeriod = state.reservations.where((reservation) {
-      if (!_isCompleted(reservation.status)) return false;
+      if (!_isCompleted(reservation)) return false;
 
       final reservationDate = _getReservationDate(reservation);
+
+      if (reservationDate == null) return false;
 
       return !reservationDate.isBefore(periodStart) &&
           reservationDate.isBefore(periodEnd);
@@ -1168,7 +1189,7 @@ class _PharmacyDashboardScreenState
             ...state.reservations.take(3).toList().asMap().entries.map((entry) {
               final reservation = entry.value;
               final label = _getReservationStatusLabel(reservation.status);
-              final completed = _isCompleted(reservation.status);
+              final completed = _isCompleted(reservation);
               final paid = label == 'Pago';
               final expired = label == 'Expirada';
 
@@ -1567,7 +1588,7 @@ class _PharmacyDashboardScreenState
                       reservation.status,
                     );
 
-                    final completed = _isCompleted(reservation.status);
+                    final completed = _isCompleted(reservation);
                     final paid = label == 'Pago';
                     final expired = label == 'Expirada';
 
