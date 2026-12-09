@@ -207,7 +207,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/pharmacy-dashboard',
         builder: (context, state) =>
-            PharmacyDashboardScreen(),
+            const PharmacyDashboardScreen(),
       ),
       GoRoute(
         path: '/admin/subscriptions',
