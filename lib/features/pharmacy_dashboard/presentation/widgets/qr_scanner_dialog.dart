@@ -247,7 +247,7 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(13),
-        borderSide: BorderSide(
+        borderSide: const BorderSide(
           color: AppColors.primary,
           width: 1.5,
         ),
@@ -525,15 +525,15 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
             color: _background,
             borderRadius: BorderRadius.circular(12),
           ),
-          child: Row(
+          child: const Row(
             children: [
               Icon(
                 Icons.info_outline_rounded,
                 color: AppColors.primary,
                 size: 20,
               ),
-              const SizedBox(width: 10),
-              const Expanded(
+              SizedBox(width: 10),
+              Expanded(
                 child: Text(
                   'Aponte a câmara para o QR Code apresentado pelo cliente.',
                   style: TextStyle(
