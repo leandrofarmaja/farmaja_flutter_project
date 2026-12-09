@@ -283,7 +283,7 @@ class _QrScannerDialogState extends State<QrScannerDialog> {
                       color: AppColors.primary.withValues(alpha: 0.09),
                       borderRadius: BorderRadius.circular(13),
                     ),
-                    child: Icon(
+                    child: const Icon(
                       Icons.qr_code_scanner_rounded,
                       color: AppColors.primary,
                       size: 25,
