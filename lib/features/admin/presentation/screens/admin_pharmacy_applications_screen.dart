@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -184,7 +185,7 @@ class _AdminPharmacyApplicationsScreenState
                     ),
                   ],
                 ),
-                RichAttributionWidget(
+                const RichAttributionWidget(
                   attributions: [
                     TextSourceAttribution('OpenStreetMap contributors'),
                   ],
@@ -639,7 +640,7 @@ class _AdminPharmacyApplicationsScreenState
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      CircleAvatar(
+                                      const CircleAvatar(
                                         backgroundColor:
                                             AppColors.primaryLight,
                                         child: Icon(
