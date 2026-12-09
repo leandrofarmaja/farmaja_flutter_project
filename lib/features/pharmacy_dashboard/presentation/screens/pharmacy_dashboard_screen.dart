@@ -41,12 +41,12 @@ extension _Cascade on Widget {
   Widget cascade(int index, {int stepMs = 60}) {
     return Animate(
       delay: (stepMs * math.min(index, 8)).ms,
-      effects: [
-        FadeEffect(duration: 380.ms, curve: Curves.easeOut),
+      effects: const [
+        FadeEffect(duration: Duration(milliseconds: 380), curve: Curves.easeOut),
         SlideEffect(
           begin: Offset(0, 0.08),
           end: Offset.zero,
-          duration: 380.ms,
+          duration: Duration(milliseconds: 380),
           curve: Curves.easeOutCubic,
         ),
       ],
@@ -137,20 +137,20 @@ class _PharmacyDashboardScreenState
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        icon: Icon(Icons.logout_rounded),
-        title: Text('Terminar sessão?'),
-        content: Text(
+        icon: const Icon(Icons.logout_rounded),
+        title: const Text('Terminar sessão?'),
+        content: const Text(
           'Queres sair da conta desta farmácia neste dispositivo?',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('Cancelar'),
+            child: const Text('Cancelar'),
           ),
           FilledButton.icon(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            icon: Icon(Icons.logout_rounded),
-            label: Text('Terminar sessão'),
+            icon: const Icon(Icons.logout_rounded),
+            label: const Text('Terminar sessão'),
           ),
         ],
       ),
@@ -310,7 +310,7 @@ class _PharmacyDashboardScreenState
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        icon: Icon(
+        icon: const Icon(
           Icons.lock_rounded,
           size: 48,
           color: Colors.red,
@@ -319,18 +319,18 @@ class _PharmacyDashboardScreenState
           'Acesso bloqueado',
           style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.bold),
         ),
-        content: Text(
+        content: const Text(
           'A subscrição desta farmácia está expirada ou bloqueada. '
           'Consulta o estado da conta antes de efectuar um pagamento.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text('Fechar'),
+            child: const Text('Fechar'),
           ),
           FilledButton.icon(
-            icon: Icon(Icons.upload_file_rounded),
-            label: Text('Enviar comprovativo'),
+            icon: const Icon(Icons.upload_file_rounded),
+            label: const Text('Enviar comprovativo'),
             onPressed: () {
               Navigator.of(dialogContext).pop();
               _showPaymentModal();
@@ -349,24 +349,24 @@ class _PharmacyDashboardScreenState
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        icon: Icon(
+        icon: const Icon(
           Icons.inventory_2_rounded,
           color: AppColors.primary,
           size: 40,
         ),
-        title: Text('Confirmar entrega'),
-        content: Text(
+        title: const Text('Confirmar entrega'),
+        content: const Text(
           'Confirma apenas se o medicamento já foi entregue fisicamente '
           'ao cliente. Esta operação concluirá a reserva.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('Cancelar'),
+            child: const Text('Cancelar'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('Confirmar entrega'),
+            child: const Text('Confirmar entrega'),
           ),
         ],
       ),
@@ -414,11 +414,11 @@ class _PharmacyDashboardScreenState
             right: -11,
             top: -7,
             child: Container(
-              constraints: BoxConstraints(
+              constraints: const BoxConstraints(
                 minWidth: 18,
                 minHeight: 18,
               ),
-              padding: EdgeInsets.symmetric(
+              padding: const EdgeInsets.symmetric(
                 horizontal: 4,
                 vertical: 2,
               ),
@@ -445,7 +445,7 @@ class _PharmacyDashboardScreenState
   Widget _buildReservationsTabIcon(int unreadCount) {
     return _countBadge(
       unreadCount,
-      child: Icon(Iconsax.calendar_tick),
+      child: const Icon(Iconsax.calendar_tick),
     );
   }
 
@@ -453,7 +453,7 @@ class _PharmacyDashboardScreenState
   Widget _buildEmptyState(String message) {
     return Center(
       child: Padding(
-        padding: EdgeInsets.all(24),
+        padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -461,9 +461,9 @@ class _PharmacyDashboardScreenState
               _kHealthIllustration,
               height: 150,
               fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => SizedBox.shrink(),
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             ).cascade(0),
-            SizedBox(height: 12),
+            const SizedBox(height: 12),
             Text(
               message,
               textAlign: TextAlign.center,
@@ -487,7 +487,7 @@ class _PharmacyDashboardScreenState
             Image.asset(
               _kHeroPhoto,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => DecoratedBox(
+              errorBuilder: (_, __, ___) => const DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: [AppColors.primaryDark, AppColors.primary],
@@ -513,7 +513,7 @@ class _PharmacyDashboardScreenState
               height: 160,
               child: ShaderMask(
                 blendMode: BlendMode.dstIn,
-                shaderCallback: (rect) => LinearGradient(
+                shaderCallback: (rect) => const LinearGradient(
                   begin: Alignment.centerLeft,
                   end: Alignment.centerRight,
                   colors: [Colors.transparent, Colors.black],
@@ -523,12 +523,12 @@ class _PharmacyDashboardScreenState
                   _kProfessional,
                   fit: BoxFit.contain,
                   alignment: Alignment.bottomRight,
-                  errorBuilder: (_, __, ___) => SizedBox.shrink(),
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                 ),
               ),
             ),
             Padding(
-              padding: EdgeInsets.all(18),
+              padding: const EdgeInsets.all(18),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: FractionallySizedBox(
@@ -538,18 +538,18 @@ class _PharmacyDashboardScreenState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Container(
-                        padding: EdgeInsets.all(8),
-                        decoration: BoxDecoration(
+                        padding: const EdgeInsets.all(8),
+                        decoration: const BoxDecoration(
                           color: Colors.white,
                           shape: BoxShape.circle,
                         ),
-                        child: Icon(
+                        child: const Icon(
                           Iconsax.shop,
                           color: _kGreen,
                           size: 20,
                         ),
                       ),
-                      SizedBox(height: 10),
+                      const SizedBox(height: 10),
                       Text(
                         state.activePharmacyName ?? 'Painel da Farmácia',
                         maxLines: 2,
@@ -561,7 +561,7 @@ class _PharmacyDashboardScreenState
                           height: 1.15,
                         ),
                       ),
-                      SizedBox(height: 4),
+                      const SizedBox(height: 4),
                       Text(
                         'Subscrição: ${_getSubscriptionStatusBadge(state)}',
                         style: GoogleFonts.plusJakartaSans(
@@ -590,7 +590,6 @@ class _PharmacyDashboardScreenState
 
     final base = Theme.of(context);
     final theme = base.copyWith(
-      useMaterial3: true,
       textTheme: GoogleFonts.plusJakartaSansTextTheme(base.textTheme),
       primaryTextTheme:
           GoogleFonts.plusJakartaSansTextTheme(base.primaryTextTheme),
@@ -622,18 +621,18 @@ class _PharmacyDashboardScreenState
               tooltip: 'Notificações de reservas',
               icon: _countBadge(
                 state.unreadReservationsCount,
-                child: Icon(LucideIcons.bell),
+                child: const Icon(LucideIcons.bell),
               ),
               onPressed: () => _tabController.animateTo(2),
             ),
             IconButton(
               icon: _isSigningOut
-                  ? SizedBox(
+                  ? const SizedBox(
                       width: 20,
                       height: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : Icon(
+                  : const Icon(
                       Icons.logout_rounded,
                       color: AppColors.primary,
                     ),
@@ -641,7 +640,7 @@ class _PharmacyDashboardScreenState
               onPressed: _isSigningOut ? null : _confirmAndSignOut,
             ),
             IconButton(
-              icon: Icon(
+              icon: const Icon(
                 Icons.qr_code_scanner_rounded,
                 color: AppColors.primary,
               ),
@@ -649,7 +648,7 @@ class _PharmacyDashboardScreenState
               onPressed: _showQrScannerModal,
             ),
             IconButton(
-              icon: Icon(Icons.refresh_rounded),
+              icon: const Icon(Icons.refresh_rounded),
               tooltip: 'Actualizar dados',
               onPressed: () {
                 ref
@@ -675,11 +674,11 @@ class _PharmacyDashboardScreenState
               letterSpacing: -0.1,
             ),
             tabs: [
-              Tab(
+              const Tab(
                 icon: Icon(LucideIcons.activity),
                 text: 'Estatísticas',
               ),
-              Tab(
+              const Tab(
                 icon: Icon(LucideIcons.pill),
                 text: 'Medicamentos',
               ),
@@ -689,11 +688,11 @@ class _PharmacyDashboardScreenState
                 ),
                 text: 'Reservas',
               ),
-              Tab(
+              const Tab(
                 icon: Icon(Iconsax.document_text),
                 text: 'Receitas',
               ),
-              Tab(
+              const Tab(
                 icon: Icon(Iconsax.shop),
                 text: 'Perfil',
               ),
@@ -701,10 +700,10 @@ class _PharmacyDashboardScreenState
           ),
         ),
         body: (state.isLoading && state.pharmacyDetails == null)
-            ? Center(child: CircularProgressIndicator())
+            ? const Center(child: CircularProgressIndicator())
             : Column(
                 children: [
-                  if (state.isLoading) LinearProgressIndicator(minHeight: 3),
+                  if (state.isLoading) const LinearProgressIndicator(minHeight: 3),
                   Expanded(child: _buildDashboardBody(state)),
                 ],
               ),
@@ -716,7 +715,7 @@ class _PharmacyDashboardScreenState
                 : FloatingActionButton.extended(
                     onPressed: () => _showAddEditMedicineModal(),
                     backgroundColor: AppColors.primary,
-                    icon: Icon(
+                    icon: const Icon(
                       Icons.add_rounded,
                       color: Colors.white,
                     ),
@@ -728,7 +727,7 @@ class _PharmacyDashboardScreenState
                       ),
                     ),
                   ).animate().fadeIn(delay: 500.ms).scale(
-                        begin: Offset(0.85, 0.85),
+                        begin: const Offset(0.85, 0.85),
                         curve: Curves.easeOutBack,
                       ),
       ),
@@ -739,16 +738,16 @@ class _PharmacyDashboardScreenState
     if (state.error != null && state.error!.trim().isNotEmpty) {
       return Center(
         child: SingleChildScrollView(
-          padding: EdgeInsets.all(24),
+          padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
+              const Icon(
                 Icons.error_outline_rounded,
                 size: 56,
                 color: Colors.red,
               ).cascade(0),
-              SizedBox(height: 12),
+              const SizedBox(height: 12),
               Text(
                 'Não foi possível carregar o painel',
                 textAlign: TextAlign.center,
@@ -757,17 +756,17 @@ class _PharmacyDashboardScreenState
                   fontWeight: FontWeight.bold,
                 ),
               ).cascade(1),
-              SizedBox(height: 8),
+              const SizedBox(height: 8),
               Text(state.error!, textAlign: TextAlign.center).cascade(2),
-              SizedBox(height: 16),
+              const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: () {
                   ref
                       .read(pharmacyDashboardProvider.notifier)
                       .loadDashboardData();
                 },
-                icon: Icon(Icons.refresh_rounded),
-                label: Text('Tentar novamente'),
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Tentar novamente'),
               ).cascade(3),
             ],
           ),
@@ -798,7 +797,7 @@ class _PharmacyDashboardScreenState
                 _buildBlockedOverlay()
               else
                 _buildPrescriptionsTab(state),
-              PharmacyProfileScreen(),
+              const PharmacyProfileScreen(),
             ],
           ),
         ),
@@ -812,15 +811,15 @@ class _PharmacyDashboardScreenState
     if (status == 'trial') {
       return Container(
         width: double.infinity,
-        padding: EdgeInsets.symmetric(
+        padding: const EdgeInsets.symmetric(
           horizontal: 16,
           vertical: 10,
         ),
         color: Colors.blue.shade50,
         child: Row(
           children: [
-            Icon(Iconsax.clock, color: _kOrange),
-            SizedBox(width: 10),
+            const Icon(Iconsax.clock, color: _kOrange),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -848,7 +847,7 @@ class _PharmacyDashboardScreenState
             ),
             TextButton(
               onPressed: _showPaymentModal,
-              child: Text('Renovar'),
+              child: const Text('Renovar'),
             ),
           ],
         ),
@@ -858,15 +857,15 @@ class _PharmacyDashboardScreenState
     if (status == 'active') {
       return Container(
         width: double.infinity,
-        padding: EdgeInsets.symmetric(
+        padding: const EdgeInsets.symmetric(
           horizontal: 16,
           vertical: 8,
         ),
         color: Colors.green.shade50,
         child: Row(
           children: [
-            Icon(Icons.verified_rounded, color: Colors.green),
-            SizedBox(width: 8),
+            const Icon(Icons.verified_rounded, color: Colors.green),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 'Subscrição activa • Próximo pagamento em '
@@ -880,31 +879,31 @@ class _PharmacyDashboardScreenState
             ),
             OutlinedButton(
               onPressed: _showPaymentModal,
-              child: Text('Renovar'),
+              child: const Text('Renovar'),
             ),
           ],
         ),
       ).animate().fadeIn(duration: 300.ms).slideY(begin: -0.3, end: 0);
     }
 
-    return SizedBox.shrink();
+    return const SizedBox.shrink();
   }
 
   Widget _buildBlockedOverlay() {
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(24),
+      padding: const EdgeInsets.all(24),
       color: Colors.red.shade50.withValues(alpha: 0.5),
       child: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
+            const Icon(
               Icons.lock_clock_rounded,
               size: 64,
               color: Colors.red,
             ).cascade(0),
-            SizedBox(height: 16),
+            const SizedBox(height: 16),
             Text(
               'Acesso ao painel suspenso',
               textAlign: TextAlign.center,
@@ -914,7 +913,7 @@ class _PharmacyDashboardScreenState
                 color: Colors.red,
               ),
             ).cascade(1),
-            SizedBox(height: 8),
+            const SizedBox(height: 8),
             Text(
               'O acesso à gestão está bloqueado. '
               'Contacta o administrador para confirmar o estado da conta.',
@@ -924,10 +923,10 @@ class _PharmacyDashboardScreenState
                 color: Colors.black87,
               ),
             ).cascade(2),
-            SizedBox(height: 24),
+            const SizedBox(height: 24),
             FilledButton.icon(
-              icon: Icon(Icons.upload_file_rounded),
-              label: Text('Enviar comprovativo'),
+              icon: const Icon(Icons.upload_file_rounded),
+              label: const Text('Enviar comprovativo'),
               onPressed: _showPaymentModal,
             ).cascade(3),
           ],
@@ -1010,12 +1009,12 @@ class _PharmacyDashboardScreenState
   DateTime _getStatsPeriodEnd(DateTime start) {
     switch (_selectedStatsPeriod) {
       case 'Semana':
-        return start.add(Duration(days: 7));
+        return start.add(const Duration(days: 7));
       case 'Mês':
         return DateTime(start.year, start.month + 1, 1);
       case 'Dia':
       default:
-        return start.add(Duration(days: 1));
+        return start.add(const Duration(days: 1));
     }
   }
 
@@ -1047,22 +1046,22 @@ class _PharmacyDashboardScreenState
     );
 
     return SingleChildScrollView(
-      padding: EdgeInsets.all(16),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildHero(state).cascade(0),
-          SizedBox(height: 20),
+          const SizedBox(height: 20),
 
-          Text(
+          const Text(
             'Visão geral do desempenho',
             style: FarclikType.h2,
           ).cascade(1),
 
-          SizedBox(height: 12),
+          const SizedBox(height: 12),
 
           SegmentedButton<String>(
-            segments: [
+            segments: const [
               ButtonSegment(value: 'Dia', label: Text('Dia')),
               ButtonSegment(value: 'Semana', label: Text('Semana')),
               ButtonSegment(value: 'Mês', label: Text('Mês')),
@@ -1075,7 +1074,7 @@ class _PharmacyDashboardScreenState
             },
           ).cascade(2),
 
-          SizedBox(height: 16),
+          const SizedBox(height: 16),
 
           GridView.count(
             crossAxisCount:
@@ -1084,7 +1083,7 @@ class _PharmacyDashboardScreenState
             mainAxisSpacing: 12,
             childAspectRatio: 1.4,
             shrinkWrap: true,
-            physics: NeverScrollableScrollPhysics(),
+            physics: const NeverScrollableScrollPhysics(),
             children: [
               _buildStatCard(
                 title: 'Valor das vendas concluídas',
@@ -1112,12 +1111,12 @@ class _PharmacyDashboardScreenState
             ],
           ),
 
-          SizedBox(height: 24),
+          const SizedBox(height: 24),
 
           Container(
-            padding: EdgeInsets.all(16),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              gradient: LinearGradient(
+              gradient: const LinearGradient(
                 colors: [
                   AppColors.primaryDark,
                   AppColors.primary,
@@ -1127,12 +1126,12 @@ class _PharmacyDashboardScreenState
             ),
             child: Row(
               children: [
-                Icon(
+                const Icon(
                   Icons.qr_code_2_rounded,
                   color: Colors.white,
                   size: 40,
                 ),
-                SizedBox(width: 12),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1161,20 +1160,20 @@ class _PharmacyDashboardScreenState
                     backgroundColor: Colors.white,
                     foregroundColor: AppColors.primaryDark,
                   ),
-                  child: Text('Validar'),
+                  child: const Text('Validar'),
                 ),
               ],
             ),
           ).cascade(6),
 
-          SizedBox(height: 24),
+          const SizedBox(height: 24),
 
-          Text(
+          const Text(
             'Actividade recente',
             style: FarclikType.h2,
           ).cascade(7),
 
-          SizedBox(height: 8),
+          const SizedBox(height: 8),
 
           if (state.reservations.isEmpty)
             SizedBox(
@@ -1245,7 +1244,7 @@ class _PharmacyDashboardScreenState
     required Color bgColor,
   }) {
     return Container(
-      padding: EdgeInsets.all(12),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(20),
@@ -1255,7 +1254,7 @@ class _PharmacyDashboardScreenState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: color, size: 22),
-          Spacer(),
+          const Spacer(),
           Text(
             value,
             style: GoogleFonts.plusJakartaSans(
@@ -1294,14 +1293,14 @@ class _PharmacyDashboardScreenState
     return Column(
       children: [
         Padding(
-          padding: EdgeInsets.all(16),
+          padding: const EdgeInsets.all(16),
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Pesquisar medicamentos no stock...',
-              prefixIcon: Icon(LucideIcons.search),
+              prefixIcon: const Icon(LucideIcons.search),
               suffixIcon: _searchQuery.isNotEmpty
                   ? IconButton(
-                      icon: Icon(Icons.clear),
+                      icon: const Icon(Icons.clear),
                       onPressed: () => setState(() => _searchQuery = ''),
                     )
                   : null,
@@ -1315,22 +1314,22 @@ class _PharmacyDashboardScreenState
           child: filtered.isEmpty
               ? _buildEmptyState('Não existem medicamentos para apresentar.')
               : ListView.builder(
-                  padding: EdgeInsets.fromLTRB(16, 0, 16, 96),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
                   itemCount: filtered.length,
                   itemBuilder: (context, index) {
                     final medicine = filtered[index];
 
                     return Card(
-                      margin: EdgeInsets.only(bottom: 12),
+                      margin: const EdgeInsets.only(bottom: 12),
                       child: Padding(
-                        padding: EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(12),
                         child: Column(
                           children: [
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Container(
-                                  padding: EdgeInsets.all(10),
+                                  padding: const EdgeInsets.all(10),
                                   decoration: BoxDecoration(
                                     color: Colors.blue.shade50,
                                     borderRadius: BorderRadius.circular(12),
@@ -1341,7 +1340,7 @@ class _PharmacyDashboardScreenState
                                     size: 20,
                                   ),
                                 ),
-                                SizedBox(width: 12),
+                                const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment:
@@ -1351,12 +1350,12 @@ class _PharmacyDashboardScreenState
                                         medicine.name,
                                         style: FarclikType.title,
                                       ),
-                                      SizedBox(height: 2),
+                                      const SizedBox(height: 2),
                                       Text(
                                         medicine.activeIngredient,
                                         style: FarclikType.caption,
                                       ),
-                                      SizedBox(height: 4),
+                                      const SizedBox(height: 4),
                                       Wrap(
                                         spacing: 6,
                                         runSpacing: 4,
@@ -1378,7 +1377,7 @@ class _PharmacyDashboardScreenState
                                     ],
                                   ),
                                 ),
-                                SizedBox(width: 8),
+                                const SizedBox(width: 8),
                                 Column(
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   children: [
@@ -1388,7 +1387,7 @@ class _PharmacyDashboardScreenState
                                         color: AppColors.primaryDark,
                                       ),
                                     ),
-                                    SizedBox(height: 4),
+                                    const SizedBox(height: 4),
                                     Text(
                                       'Stock: ${medicine.stockQuantity}',
                                       style: GoogleFonts.plusJakartaSans(
@@ -1404,11 +1403,11 @@ class _PharmacyDashboardScreenState
                                 ),
                               ],
                             ),
-                            Divider(height: 20),
+                            const Divider(height: 20),
                             Row(
                               children: [
                                 IconButton.outlined(
-                                  icon: Icon(Icons.remove, size: 16),
+                                  icon: const Icon(Icons.remove, size: 16),
                                   tooltip: 'Reduzir stock',
                                   onPressed: medicine.stockQuantity > 0
                                       ? () {
@@ -1431,7 +1430,7 @@ class _PharmacyDashboardScreenState
                                       : null,
                                 ),
                                 Padding(
-                                  padding: EdgeInsets.symmetric(
+                                  padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
                                   ),
                                   child: Text(
@@ -1442,7 +1441,7 @@ class _PharmacyDashboardScreenState
                                   ),
                                 ),
                                 IconButton.outlined(
-                                  icon: Icon(Icons.add, size: 16),
+                                  icon: const Icon(Icons.add, size: 16),
                                   tooltip: 'Aumentar stock',
                                   onPressed: () {
                                     _runOperation(
@@ -1461,9 +1460,9 @@ class _PharmacyDashboardScreenState
                                     );
                                   },
                                 ),
-                                Spacer(),
+                                const Spacer(),
                                 IconButton(
-                                  icon: Icon(
+                                  icon: const Icon(
                                     Icons.edit_outlined,
                                     color: AppColors.primary,
                                   ),
@@ -1472,7 +1471,7 @@ class _PharmacyDashboardScreenState
                                       _showAddEditMedicineModal(medicine),
                                 ),
                                 IconButton(
-                                  icon: Icon(
+                                  icon: const Icon(
                                     Icons.delete_outline,
                                     color: Colors.red,
                                   ),
@@ -1499,7 +1498,7 @@ class _PharmacyDashboardScreenState
     Color foreground,
   ) {
     return Container(
-      padding: EdgeInsets.symmetric(
+      padding: const EdgeInsets.symmetric(
         horizontal: 6,
         vertical: 2,
       ),
@@ -1524,21 +1523,21 @@ class _PharmacyDashboardScreenState
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('Eliminar medicamento?'),
+        title: const Text('Eliminar medicamento?'),
         content: Text(
           'Confirma a eliminação de "${medicine.name}" do stock.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('Cancelar'),
+            child: const Text('Cancelar'),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Colors.red,
             ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('Eliminar'),
+            child: const Text('Eliminar'),
           ),
         ],
       ),
@@ -1563,12 +1562,12 @@ class _PharmacyDashboardScreenState
     return Column(
       children: [
         Padding(
-          padding: EdgeInsets.all(16),
+          padding: const EdgeInsets.all(16),
           child: SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              icon: Icon(Icons.qr_code_scanner),
-              label: Text('Validar código de levantamento'),
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('Validar código de levantamento'),
               onPressed: _showQrScannerModal,
             ),
           ).cascade(0),
@@ -1577,7 +1576,7 @@ class _PharmacyDashboardScreenState
           child: state.reservations.isEmpty
               ? _buildEmptyState('Ainda não existem reservas.')
               : ListView.builder(
-                  padding: EdgeInsets.fromLTRB(16, 0, 16, 96),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
                   itemCount: state.reservations.length,
                   itemBuilder: (context, index) {
                     final reservation = state.reservations[index];
@@ -1607,9 +1606,9 @@ class _PharmacyDashboardScreenState
                             : Colors.amber.shade800;
 
                     return Card(
-                      margin: EdgeInsets.only(bottom: 12),
+                      margin: const EdgeInsets.only(bottom: 12),
                       child: Padding(
-                        padding: EdgeInsets.all(14),
+                        padding: const EdgeInsets.all(14),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -1625,7 +1624,7 @@ class _PharmacyDashboardScreenState
                                   ),
                                 ),
                                 Container(
-                                  padding: EdgeInsets.symmetric(
+                                  padding: const EdgeInsets.symmetric(
                                     horizontal: 10,
                                     vertical: 5,
                                   ),
@@ -1646,14 +1645,14 @@ class _PharmacyDashboardScreenState
                                 ),
                               ],
                             ),
-                            SizedBox(height: 8),
+                            const SizedBox(height: 8),
                             Text('Código: ${reservation.pickupCode}'),
                             Text(
                               'Preço: ${reservation.totalPriceKz.toInt()} Kz',
                             ),
-                            SizedBox(height: 2),
+                            const SizedBox(height: 2),
                             if (!expired && !qrValidated && !completed)
-                              Row(
+                              const Row(
                                 children: [
                                   Icon(
                                     Iconsax.clock,
@@ -1665,7 +1664,7 @@ class _PharmacyDashboardScreenState
                                 ],
                               ),
                             if (!expired) ...[
-                              Divider(height: 20),
+                              const Divider(height: 20),
                               Row(
                                 children: [
                                   Icon(
@@ -1677,7 +1676,7 @@ class _PharmacyDashboardScreenState
                                         ? Colors.green.shade700
                                         : Colors.orange.shade800,
                                   ),
-                                  SizedBox(width: 6),
+                                  const SizedBox(width: 6),
                                   Text(
                                     'QR Code: '
                                     '${qrValidated ? "Validado — código confirmado" : "Pendente"}',
@@ -1692,14 +1691,14 @@ class _PharmacyDashboardScreenState
                               ),
                             ],
                             if (isProcessing) ...[
-                              SizedBox(height: 12),
-                              LinearProgressIndicator(),
+                              const SizedBox(height: 12),
+                              const LinearProgressIndicator(),
                             ] else if (!completed && !expired && paid) ...[
-                              SizedBox(height: 12),
+                              const SizedBox(height: 12),
                               SizedBox(
                                 width: double.infinity,
                                 child: FilledButton.icon(
-                                  icon: Icon(
+                                  icon: const Icon(
                                     Icons.inventory_2_rounded,
                                   ),
                                   label: Text(
@@ -1715,7 +1714,7 @@ class _PharmacyDashboardScreenState
                                 ),
                               ),
                               if (!canConfirmDelivery) ...[
-                                SizedBox(height: 6),
+                                const SizedBox(height: 6),
                                 Text(
                                   'A entrega só pode ser confirmada depois da validação '
                                   'presencial do QR Code.',
@@ -1747,7 +1746,7 @@ class _PharmacyDashboardScreenState
     }
 
     return ListView.builder(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, 96),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       itemCount: state.prescriptions.length,
       itemBuilder: (context, index) {
         final prescription = state.prescriptions[index];
@@ -1756,20 +1755,20 @@ class _PharmacyDashboardScreenState
         final isRejected = prescription.status == 'rejected';
 
         return Card(
-          margin: EdgeInsets.only(bottom: 12),
+          margin: const EdgeInsets.only(bottom: 12),
           child: Padding(
-            padding: EdgeInsets.all(16),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    Icon(
+                    const Icon(
                       Iconsax.document_text,
                       color: _kGreen,
                       size: 22,
                     ),
-                    SizedBox(width: 8),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         'Paciente: ${prescription.userName}',
@@ -1780,7 +1779,7 @@ class _PharmacyDashboardScreenState
                       ),
                     ),
                     Container(
-                      padding: EdgeInsets.symmetric(
+                      padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 2,
                       ),
@@ -1811,7 +1810,7 @@ class _PharmacyDashboardScreenState
                     ),
                   ],
                 ),
-                SizedBox(height: 4),
+                const SizedBox(height: 4),
                 Text('Medicamento: ${prescription.medicineName}'),
                 Text(
                   'Data do pedido: ${prescription.createdAt}',
@@ -1822,18 +1821,18 @@ class _PharmacyDashboardScreenState
                 ),
                 if (prescription.notes != null &&
                     prescription.notes!.isNotEmpty) ...[
-                  SizedBox(height: 8),
+                  const SizedBox(height: 8),
                   Text('Observações: ${prescription.notes}'),
                 ],
-                SizedBox(height: 12),
+                const SizedBox(height: 12),
                 Align(
                   alignment: Alignment.centerRight,
                   child: OutlinedButton.icon(
-                    icon: Icon(
+                    icon: const Icon(
                       Icons.remove_red_eye_rounded,
                       size: 16,
                     ),
-                    label: Text('Analisar receita'),
+                    label: const Text('Analisar receita'),
                     onPressed: () {
                       showDialog<void>(
                         context: context,
