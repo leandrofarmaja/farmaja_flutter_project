@@ -1,6 +1,5 @@
 
 import 'dart:async';
-import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -267,8 +266,6 @@ class _ReservationCardState extends State<_ReservationCard> {
       reservation.clienteConfirmouPagamentoEm != null &&
       reservation.farmaciaConfirmouPagamentoEm != null;
 
-  // A venda só é considerada paga quando as duas confirmações existem.
-  // A validação QR, isoladamente, nunca regista uma venda.
   bool get _isSaleRegistered => _isPaid && _bothPaymentsConfirmed;
 
   bool get _canRate => _isCompleted && !reservation.isReviewed;
@@ -861,63 +858,6 @@ class _ReservationCardState extends State<_ReservationCard> {
               height: 1.3,
               fontWeight: FontWeight.w500,
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildProgressTracker() {
-    final reservationComplete = !_isExpired;
-    final paymentComplete = _bothPaymentsConfirmed && _isPaid;
-    final pickupComplete = _isCompleted;
-
-    final paymentActive =
-        reservationComplete && !paymentComplete && !_isExpired;
-
-    final pickupActive = paymentComplete && !pickupComplete;
-
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 8,
-        vertical: 16,
-      ),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFAFCFB),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.borderLight),
-      ),
-      child: Row(
-        children: [
-          _buildProgressStep(
-            title: 'Reserva',
-            subtitle: _isExpired ? 'Expirada' : 'Registada',
-            icon: Icons.receipt_long_rounded,
-            completed: reservationComplete,
-            active: false,
-            isLast: false,
-          ),
-          _buildProgressStep(
-            title: 'Pagamento',
-            subtitle: paymentComplete
-                ? 'Confirmado'
-                : _qrWasValidated
-                    ? 'Código validado'
-                    : 'Por confirmar',
-            icon: Icons.payments_rounded,
-            completed: paymentComplete,
-            active: paymentActive,
-            isLast: false,
-          ),
-          _buildProgressStep(
-            title: 'Levantamento',
-            subtitle: pickupComplete ? 'Concluído' : 'Por concluir',
-            icon: Icons.medication_rounded,
-            completed: pickupComplete,
-            active: pickupActive,
-            isLast: true,
           ),
         ],
       ),
