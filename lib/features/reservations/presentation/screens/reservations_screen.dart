@@ -1,5 +1,6 @@
 
 import 'dart:async';
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -818,9 +819,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                 ),
                 child: Icon(
                   completed ? Icons.check_rounded : icon,
-                  color: completed
-                      ? Colors.white
-                      : color,
+                  color: completed ? Colors.white : color,
                   size: 19,
                 ),
               ),
@@ -858,6 +857,69 @@ class _ReservationCardState extends State<_ReservationCard> {
               height: 1.3,
               fontWeight: FontWeight.w500,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProgressTracker() {
+    final reservationCompleted =
+        _qrWasValidated || _isSaleRegistered || _isCompleted;
+
+    final paymentCompleted = _isSaleRegistered || _isCompleted;
+
+    final pickupCompleted = _isCompleted;
+
+    final reservationActive = !reservationCompleted;
+    final paymentActive = reservationCompleted && !paymentCompleted;
+    final pickupActive = paymentCompleted && !pickupCompleted;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 8,
+        vertical: 16,
+      ),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAFCFA),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: AppColors.borderLight,
+        ),
+      ),
+      child: Row(
+        children: [
+          _buildProgressStep(
+            title: 'Reserva',
+            subtitle: reservationCompleted
+                ? 'Validada'
+                : 'Registada',
+            icon: Icons.receipt_long_rounded,
+            completed: reservationCompleted,
+            active: reservationActive,
+            isLast: false,
+          ),
+          _buildProgressStep(
+            title: 'Pagamento',
+            subtitle: paymentCompleted
+                ? 'Confirmado'
+                : 'Por confirmar',
+            icon: Icons.payments_outlined,
+            completed: paymentCompleted,
+            active: paymentActive,
+            isLast: false,
+          ),
+          _buildProgressStep(
+            title: 'Levantamento',
+            subtitle: pickupCompleted
+                ? 'Concluído'
+                : 'Por concluir',
+            icon: Icons.shopping_bag_outlined,
+            completed: pickupCompleted,
+            active: pickupActive,
+            isLast: true,
           ),
         ],
       ),
@@ -924,11 +986,9 @@ class _ReservationCardState extends State<_ReservationCard> {
             _buildMedicineDetails(),
             _buildCountdown(),
 
-            if (!_isExpired)
-              _buildGuidanceMessage(),
+            if (!_isExpired) _buildGuidanceMessage(),
 
-            if (!_isExpired)
-              _buildProgressTracker(),
+            if (!_isExpired) _buildProgressTracker(),
 
             if (_canShowQr) _buildQrSection(),
 
