@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,7 +10,6 @@ class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
   static const Color _muted = Color(0xFF64748B);
-  static const Color _line = Color(0xFFE8F0EB);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
