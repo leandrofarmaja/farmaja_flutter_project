@@ -189,7 +189,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/reservations',
             builder: (context, state) =>
-                ReservationsScreen(),
+                const ReservationsScreen(),
           ),
           GoRoute(
             path: '/profile',
