@@ -185,7 +185,7 @@ class _EmptyReservations extends StatelessWidget {
                 color: AppColors.primaryLight,
                 borderRadius: BorderRadius.circular(34),
               ),
-              child: Icon(
+              child: const Icon(
                 Icons.receipt_long_rounded,
                 size: 52,
                 color: AppColors.primary,
@@ -419,7 +419,7 @@ class _ReservationCardState extends State<_ReservationCard> {
     }
 
     if (_deadlineReached) {
-      return _CountdownMessage(
+      return const _CountdownMessage(
         color: AppColors.danger,
         icon: Icons.timer_off_rounded,
         message: 'O prazo desta reserva terminou. '
@@ -481,7 +481,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                     color: color,
                     fontSize: 23,
                     fontWeight: FontWeight.w800,
-                    fontFeatures: [
+                    fontFeatures: const [
                       FontFeature.tabularFigures(),
                     ],
                   ),
@@ -515,7 +515,7 @@ class _ReservationCardState extends State<_ReservationCard> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(17),
         child: imageUrl == null || imageUrl.isEmpty
-            ? Icon(
+            ? const Icon(
                 Icons.medication_rounded,
                 size: 36,
                 color: AppColors.primary,
@@ -526,7 +526,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                 height: 76,
                 fit: BoxFit.cover,
                 errorBuilder: (context, error, stackTrace) {
-                  return Icon(
+                  return const Icon(
                     Icons.medication_rounded,
                     size: 36,
                     color: AppColors.primary,
@@ -654,7 +654,7 @@ class _ReservationCardState extends State<_ReservationCard> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(
+              const Icon(
                 Icons.qr_code_2_rounded,
                 color: AppColors.primary,
                 size: 21,
@@ -752,7 +752,7 @@ class _ReservationCardState extends State<_ReservationCard> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
+          const Icon(
             Icons.info_outline_rounded,
             color: AppColors.primary,
             size: 21,
@@ -957,7 +957,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                     color: AppColors.secondaryLight,
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Icon(
+                  child: const Icon(
                     Icons.local_pharmacy_rounded,
                     color: AppColors.secondary,
                     size: 22,
@@ -1055,7 +1055,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                   label: const Text('Avaliar experiência'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.primary,
-                    side: BorderSide(
+                    side: const BorderSide(
                       color: AppColors.primary,
                     ),
                     padding: const EdgeInsets.symmetric(vertical: 15),
