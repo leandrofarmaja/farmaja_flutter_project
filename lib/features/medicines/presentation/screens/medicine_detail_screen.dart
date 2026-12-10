@@ -226,10 +226,10 @@ class _MedicineDetailScreenState
               ),
             ),
             const SizedBox(height: 8),
-            Text(
+            const Text(
               'Verifica a ligação à Internet e tenta novamente.',
               textAlign: TextAlign.center,
-              style: TextStyle(
+              style: const TextStyle(
                 color: AppColors.textSecondaryLight,
                 height: 1.4,
               ),
