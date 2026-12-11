@@ -1,5 +1,8 @@
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../data/medicines_repository.dart';
 import '../../domain/medicine_model.dart';
@@ -92,12 +95,37 @@ class MedicineFilterNotifier extends StateNotifier<MedicineFilterState> {
   }
 }
 
+/// Mantém uma única subscrição Realtime para o catálogo de medicamentos.
+/// Qualquer inserção, alteração ou remoção actualiza a lista consultada.
+final medicinesRealtimeProvider = Provider<void>((ref) {
+  final client = Supabase.instance.client;
+
+  final channel = client
+      .channel('farclik-medicines-catalog')
+      .onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'medicamentos',
+        callback: (_) {
+          ref.invalidate(medicinesListProvider);
+        },
+      );
+
+  channel.subscribe();
+
+  ref.onDispose(() {
+    unawaited(client.removeChannel(channel));
+  });
+});
+
 final medicinesListProvider =
     FutureProvider<List<MedicineModel>>((ref) async {
+  ref.watch(medicinesRealtimeProvider);
+
   final repository = ref.watch(medicinesRepositoryProvider);
   final filter = ref.watch(medicineFilterProvider);
 
-  // A base de dados atual ainda não suporta estes filtros.
+  // A base de dados actual ainda não suporta estes filtros.
   // Não enviar valores fictícios ou filtros não implementados.
   final list = await repository.getMedicines(
     query: filter.query.trim(),
