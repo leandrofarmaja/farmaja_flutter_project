@@ -8,19 +8,37 @@ import '../../../../core/services/supabase_database_service.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../domain/reservation_model.dart';
 
+class ReservationsLoadState {
+  final bool isLoading;
+  final bool hasLoaded;
+  final String? error;
+
+  const ReservationsLoadState({
+    this.isLoading = false,
+    this.hasLoaded = false,
+    this.error,
+  });
+}
+
 class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   ReservationsNotifier(
     this._dbService,
     this._userId,
+    this._updateLoadState,
   ) : super([]) {
-    if (_userId != null && _userId.isNotEmpty) {
+    if (_userId != null && _userId!.isNotEmpty) {
       unawaited(fetchReservations());
       _configureRealtimeSubscription();
+    } else {
+      _updateLoadState(
+        const ReservationsLoadState(hasLoaded: true),
+      );
     }
   }
 
   final SupabaseDatabaseService _dbService;
   final String? _userId;
+  final void Function(ReservationsLoadState) _updateLoadState;
 
   RealtimeChannel? _reservationsChannel;
 
@@ -31,7 +49,12 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
     final userId = _userId;
 
     if (userId == null || userId.isEmpty || !mounted) {
-      if (mounted) state = [];
+      if (mounted) {
+        state = [];
+        _updateLoadState(
+          const ReservationsLoadState(hasLoaded: true),
+        );
+      }
       return;
     }
 
@@ -42,16 +65,30 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
     _isFetching = true;
 
+    _updateLoadState(
+      const ReservationsLoadState(
+        isLoading: true,
+        hasLoaded: false,
+      ),
+    );
+
     try {
       final reservations = await _dbService.getReservations(userId);
 
       if (!mounted) return;
 
       state = reservations;
+
+      _updateLoadState(
+        const ReservationsLoadState(hasLoaded: true),
+      );
     } catch (e) {
       if (mounted) {
-        throw Exception(
-          'Não foi possível carregar as reservas: $e',
+        _updateLoadState(
+          ReservationsLoadState(
+            hasLoaded: true,
+            error: e.toString().replaceFirst('Exception: ', ''),
+          ),
         );
       }
     } finally {
@@ -85,8 +122,6 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
           callback: (payload) {
             if (!mounted) return;
 
-            // A alteração no Supabase é a fonte de verdade.
-            // O provider volta a consultar a reserva completa.
             unawaited(fetchReservations());
           },
         )
@@ -126,7 +161,10 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
     if (!mounted) return newReservation;
 
-    state = [newReservation, ...state];
+    state = [
+      newReservation,
+      ...state.where((item) => item.id != newReservation.id),
+    ];
 
     return newReservation;
   }
@@ -187,15 +225,25 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   }
 }
 
+final reservationsLoadStateProvider =
+    StateProvider<ReservationsLoadState>(
+  (ref) => const ReservationsLoadState(),
+);
+
 final reservationsProvider =
     StateNotifierProvider<ReservationsNotifier, List<ReservationModel>>(
   (ref) {
     final dbService = ref.watch(supabaseDatabaseServiceProvider);
     final user = ref.watch(authProvider).user;
+    final loadStateController =
+        ref.read(reservationsLoadStateProvider.notifier);
 
     return ReservationsNotifier(
       dbService,
       user?.id,
+      (value) {
+        loadStateController.state = value;
+      },
     );
   },
 );
