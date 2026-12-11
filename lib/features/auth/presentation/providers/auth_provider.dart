@@ -1,16 +1,23 @@
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/services/supabase_auth_service.dart';
 import '../../../../core/services/supabase_database_service.dart';
+import '../../../../core/services/supabase_storage_service.dart';
 import '../../domain/user_model.dart';
 
 final supabaseAuthServiceProvider =
     Provider<SupabaseAuthService>((ref) {
   return SupabaseAuthService();
+});
+
+final supabaseStorageServiceProvider =
+    Provider<SupabaseStorageService>((ref) {
+  return SupabaseStorageService();
 });
 
 class AuthState {
@@ -47,12 +54,14 @@ class AuthState {
 class AuthNotifier extends StateNotifier<AuthState> {
   final SupabaseAuthService _authService;
   final SupabaseDatabaseService _dbService;
+  final SupabaseStorageService _storageService;
 
   StreamSubscription<dynamic>? _authSubscription;
 
   AuthNotifier(
     this._authService,
     this._dbService,
+    this._storageService,
   ) : super(const AuthState(isLoading: true)) {
     _authSubscription = _authService.authStateChanges.listen(
       _handleAuthEvent,
@@ -156,6 +165,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         insuranceProvider: profile.insuranceProvider,
         role: role,
         pharmacyName: profile.pharmacyName,
+        avatarPath: profile.avatarPath,
       );
     }
 
@@ -164,8 +174,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   /// Actualiza exclusivamente os dados pessoais autorizados.
   ///
-  /// O ID, e-mail, função e nome da farmácia são preservados
-  /// a partir do perfil autenticado.
+  /// Preserva o ID, e-mail, função, nome da farmácia
+  /// e caminho da fotografia de perfil.
   Future<bool> updateUserProfile({
     required String fullName,
     required String phone,
@@ -209,18 +219,19 @@ class AuthNotifier extends StateNotifier<AuthState> {
                 : insuranceProvider?.trim(),
         role: existingUser.role,
         pharmacyName: existingUser.pharmacyName,
+        avatarPath: existingUser.avatarPath,
       );
 
       await _dbService.upsertUserProfile(updatedUser);
-
-      final refreshedProfile =
-          await _loadUserProfile(existingUser.id);
 
       if (_authService.currentUser?.id != existingUser.id) {
         throw StateError(
           'A sessão foi alterada durante a actualização do perfil.',
         );
       }
+
+      final refreshedProfile =
+          await _loadUserProfile(existingUser.id);
 
       state = AuthState(
         user: refreshedProfile,
@@ -234,6 +245,133 @@ class AuthNotifier extends StateNotifier<AuthState> {
         isLoading: false,
         error: 'Não foi possível actualizar o perfil. '
             'Verifique os dados e tente novamente. Detalhes: $e',
+        isPasswordRecovery: state.isPasswordRecovery,
+      );
+
+      return false;
+    }
+  }
+
+  /// Envia e guarda a fotografia de perfil do cliente.
+  ///
+  /// O ficheiro é enviado para o Storage e o respectivo
+  /// caminho é persistido no perfil do utilizador.
+  Future<bool> updateUserAvatar({
+    required Uint8List fileBytes,
+    required String fileName,
+  }) async {
+    final currentUser = _authService.currentUser;
+    final existingUser = state.user;
+
+    if (currentUser == null ||
+        existingUser == null ||
+        currentUser.id != existingUser.id) {
+      state = state.copyWith(
+        isLoading: false,
+        error: 'A sessão não é válida. Inicie sessão novamente.',
+      );
+      return false;
+    }
+
+    if (state.isLoading) {
+      return false;
+    }
+
+    if (existingUser.role != 'customer') {
+      state = state.copyWith(
+        error: 'Esta operação está disponível apenas para clientes.',
+      );
+      return false;
+    }
+
+    if (fileBytes.isEmpty) {
+      state = state.copyWith(
+        error: 'A fotografia seleccionada está vazia.',
+      );
+      return false;
+    }
+
+    final normalizedFileName = fileName.trim();
+    final extensionIndex = normalizedFileName.lastIndexOf('.');
+
+    if (extensionIndex < 0 ||
+        extensionIndex == normalizedFileName.length - 1) {
+      state = state.copyWith(
+        error: 'A fotografia deve estar em formato JPEG, PNG ou WebP.',
+      );
+      return false;
+    }
+
+    final extension = normalizedFileName
+        .substring(extensionIndex + 1)
+        .toLowerCase();
+
+    const allowedExtensions = {
+      'jpg',
+      'jpeg',
+      'png',
+      'webp',
+    };
+
+    if (!allowedExtensions.contains(extension)) {
+      state = state.copyWith(
+        error: 'Formato de fotografia não permitido. '
+            'Utilize JPEG, PNG ou WebP.',
+      );
+      return false;
+    }
+
+    state = state.copyWith(
+      isLoading: true,
+      clearError: true,
+    );
+
+    try {
+      final avatarPath = await _storageService.uploadAvatar(
+        userId: existingUser.id,
+        fileBytes: fileBytes,
+        fileName: normalizedFileName,
+      );
+
+      if (_authService.currentUser?.id != existingUser.id) {
+        throw StateError(
+          'A sessão foi alterada durante o envio da fotografia.',
+        );
+      }
+
+      final updatedUser = UserModel(
+        id: existingUser.id,
+        email: existingUser.email,
+        fullName: existingUser.fullName,
+        phone: existingUser.phone,
+        province: existingUser.province,
+        district: existingUser.district,
+        insuranceProvider: existingUser.insuranceProvider,
+        role: existingUser.role,
+        pharmacyName: existingUser.pharmacyName,
+        avatarPath: avatarPath,
+      );
+
+      await _dbService.upsertUserProfile(updatedUser);
+
+      if (_authService.currentUser?.id != existingUser.id) {
+        throw StateError(
+          'A sessão foi alterada durante a gravação da fotografia.',
+        );
+      }
+
+      state = AuthState(
+        user: updatedUser,
+        isPasswordRecovery: state.isPasswordRecovery,
+      );
+
+      return true;
+    } catch (e) {
+      state = AuthState(
+        user: existingUser,
+        isLoading: false,
+        error: 'Não foi possível actualizar a fotografia de perfil. '
+            'Verifique a ligação e tente novamente. Detalhes: $e',
         isPasswordRecovery: state.isPasswordRecovery,
       );
 
@@ -555,6 +693,11 @@ final authProvider =
     StateNotifierProvider<AuthNotifier, AuthState>((ref) {
   final authService = ref.watch(supabaseAuthServiceProvider);
   final dbService = ref.watch(supabaseDatabaseServiceProvider);
+  final storageService = ref.watch(supabaseStorageServiceProvider);
 
-  return AuthNotifier(authService, dbService);
+  return AuthNotifier(
+    authService,
+    dbService,
+    storageService,
+  );
 });
