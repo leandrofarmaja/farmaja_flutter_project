@@ -20,11 +20,35 @@ class ReservationsLoadState {
   });
 }
 
+class ReservationStatusNotification {
+  final String reservationId;
+  final String medicineName;
+  final String pharmacyName;
+  final String previousStatus;
+  final String newStatus;
+
+  const ReservationStatusNotification({
+    required this.reservationId,
+    required this.medicineName,
+    required this.pharmacyName,
+    required this.previousStatus,
+    required this.newStatus,
+  });
+
+  String get title => 'Estado da reserva actualizado';
+
+  String get message {
+    return 'A reserva de $medicineName na $pharmacyName '
+        'passou para: $newStatus.';
+  }
+}
+
 class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   ReservationsNotifier(
     this._dbService,
     this._userId,
     this._updateLoadState,
+    this._notifyStatusChange,
   ) : super([]) {
     if (_userId != null && _userId!.isNotEmpty) {
       unawaited(fetchReservations());
@@ -39,11 +63,15 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   final SupabaseDatabaseService _dbService;
   final String? _userId;
   final void Function(ReservationsLoadState) _updateLoadState;
+  final void Function(ReservationStatusNotification) _notifyStatusChange;
 
   RealtimeChannel? _reservationsChannel;
 
   bool _isFetching = false;
   bool _refreshRequested = false;
+
+  // Impede notificações repetidas enquanto a lista é actualizada.
+  final Map<String, String> _lastNotifiedStatus = {};
 
   Future<void> fetchReservations() async {
     final userId = _userId;
@@ -101,6 +129,68 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
     }
   }
 
+  String _normalizeStatus(String status) {
+    return status.trim().toLowerCase();
+  }
+
+  void _handleReservationStatusChange(
+    PostgresChangePayload payload,
+  ) {
+    if (!mounted || payload.eventType != PostgresChangeEvent.update) {
+      return;
+    }
+
+    final newRecord = payload.newRecord;
+
+    final reservationId = newRecord['id']?.toString();
+    final newStatusValue = newRecord['status']?.toString();
+
+    if (reservationId == null ||
+        reservationId.isEmpty ||
+        newStatusValue == null ||
+        newStatusValue.trim().isEmpty) {
+      return;
+    }
+
+    // A reserva tem de existir na lista previamente carregada.
+    // Isto impede notificações de alterações antigas no primeiro acesso.
+    ReservationModel? previousReservation;
+
+    for (final reservation in state) {
+      if (reservation.id == reservationId) {
+        previousReservation = reservation;
+        break;
+      }
+    }
+
+    if (previousReservation == null) return;
+
+    final previousStatus = previousReservation.status.trim();
+    final newStatus = newStatusValue.trim();
+
+    final normalizedPrevious = _normalizeStatus(previousStatus);
+    final normalizedNew = _normalizeStatus(newStatus);
+
+    if (normalizedPrevious == normalizedNew) return;
+
+    // Evita duplicados caso cheguem vários eventos antes da actualização.
+    if (_lastNotifiedStatus[reservationId] == normalizedNew) {
+      return;
+    }
+
+    _lastNotifiedStatus[reservationId] = normalizedNew;
+
+    _notifyStatusChange(
+      ReservationStatusNotification(
+        reservationId: reservationId,
+        medicineName: previousReservation.medicineName,
+        pharmacyName: previousReservation.pharmacyName,
+        previousStatus: previousStatus,
+        newStatus: newStatus,
+      ),
+    );
+  }
+
   void _configureRealtimeSubscription() {
     final userId = _userId;
 
@@ -122,6 +212,9 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
           callback: (payload) {
             if (!mounted) return;
 
+            _handleReservationStatusChange(payload);
+
+            // Mantém a sincronização completa do histórico.
             unawaited(fetchReservations());
           },
         )
@@ -230,6 +323,11 @@ final reservationsLoadStateProvider =
   (ref) => const ReservationsLoadState(),
 );
 
+final reservationStatusNotificationProvider =
+    StateProvider<ReservationStatusNotification?>(
+  (ref) => null,
+);
+
 final reservationsProvider =
     StateNotifierProvider<ReservationsNotifier, List<ReservationModel>>(
   (ref) {
@@ -237,12 +335,17 @@ final reservationsProvider =
     final user = ref.watch(authProvider).user;
     final loadStateController =
         ref.read(reservationsLoadStateProvider.notifier);
+    final notificationController =
+        ref.read(reservationStatusNotificationProvider.notifier);
 
     return ReservationsNotifier(
       dbService,
       user?.id,
       (value) {
         loadStateController.state = value;
+      },
+      (notification) {
+        notificationController.state = notification;
       },
     );
   },
