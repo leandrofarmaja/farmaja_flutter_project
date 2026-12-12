@@ -646,6 +646,12 @@ class _AdminSubscriptionsScreenState
                 Colors.deepPurple,
               ),
               _buildOverviewCard(
+                'Reservas expiradas',
+                state.expiredReservationsCount ?? 0,
+                Icons.event_busy_outlined,
+                Colors.red,
+              ),
+              _buildOverviewCard(
                 'Pagamentos confirmados',
                 state.confirmedPaymentsCount,
                 Icons.verified_outlined,
@@ -845,6 +851,40 @@ class _AdminSubscriptionsScreenState
       padding: EdgeInsets.zero,
       children: [
         _buildOverviewIndicators(state),
+
+        if (state.expiredReservationsError != null &&
+            state.expiredReservationsError!.trim().isNotEmpty)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.red.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: Colors.red.shade200,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  color: Colors.red.shade900,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Não foi possível carregar a contagem de reservas expiradas. '
+                    'Verifique as permissões de leitura da tabela de reservas. '
+                    'Detalhe: ${state.expiredReservationsError}',
+                    style: TextStyle(
+                      color: Colors.red.shade900,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
 
         if (state.salesError != null &&
             state.salesError!.trim().isNotEmpty)
