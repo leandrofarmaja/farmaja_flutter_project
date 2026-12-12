@@ -18,27 +18,43 @@ class PharmacySalesSummary {
   });
 }
 
+class PopularMedicineSummary {
+  final String medicineId;
+  final String medicineName;
+  final int reservationCount;
+
+  const PopularMedicineSummary({
+    required this.medicineId,
+    required this.medicineName,
+    required this.reservationCount,
+  });
+}
+
 class AdminSubscriptionState {
   final List<PharmacyModel> pharmacies;
   final List<PharmacyPaymentModel> payments;
   final Map<String, dynamic> indicators;
   final Map<String, PharmacySalesSummary> salesByPharmacy;
+  final List<PopularMedicineSummary> popularMedicines;
   final int? expiredReservationsCount;
   final bool isLoading;
   final String? error;
   final String? salesError;
   final String? expiredReservationsError;
+  final String? popularMedicinesError;
 
   AdminSubscriptionState({
     this.pharmacies = const [],
     this.payments = const [],
     this.indicators = const {},
     this.salesByPharmacy = const {},
+    this.popularMedicines = const [],
     this.expiredReservationsCount,
     this.isLoading = false,
     this.error,
     this.salesError,
     this.expiredReservationsError,
+    this.popularMedicinesError,
   });
 
   AdminSubscriptionState copyWith({
@@ -46,21 +62,25 @@ class AdminSubscriptionState {
     List<PharmacyPaymentModel>? payments,
     Map<String, dynamic>? indicators,
     Map<String, PharmacySalesSummary>? salesByPharmacy,
+    List<PopularMedicineSummary>? popularMedicines,
     int? expiredReservationsCount,
     bool? isLoading,
     String? error,
     String? salesError,
     String? expiredReservationsError,
+    String? popularMedicinesError,
     bool clearError = false,
     bool clearSalesError = false,
     bool clearExpiredReservationsError = false,
     bool clearExpiredReservationsCount = false,
+    bool clearPopularMedicinesError = false,
   }) {
     return AdminSubscriptionState(
       pharmacies: pharmacies ?? this.pharmacies,
       payments: payments ?? this.payments,
       indicators: indicators ?? this.indicators,
       salesByPharmacy: salesByPharmacy ?? this.salesByPharmacy,
+      popularMedicines: popularMedicines ?? this.popularMedicines,
       expiredReservationsCount: clearExpiredReservationsCount
           ? null
           : expiredReservationsCount ?? this.expiredReservationsCount,
@@ -71,6 +91,9 @@ class AdminSubscriptionState {
       expiredReservationsError: clearExpiredReservationsError
           ? null
           : expiredReservationsError ?? this.expiredReservationsError,
+      popularMedicinesError: clearPopularMedicinesError
+          ? null
+          : popularMedicinesError ?? this.popularMedicinesError,
     );
   }
 
@@ -111,6 +134,9 @@ class AdminSubscriptionState {
           confirmedValueKz: 0,
         );
   }
+
+  PopularMedicineSummary? get mostPopularMedicine =>
+      popularMedicines.isEmpty ? null : popularMedicines.first;
 
   int get activeCount => _indicatorInt(
         'farmacias_activas',
@@ -211,6 +237,7 @@ class AdminSubscriptionNotifier
           .eq('status', 'Levantada')
           .not('cliente_confirmou_pagamento_em', 'is', null)
           .not('farmacia_confirmou_pagamento_em', 'is', null)
+          .order('criado_em', ascending: true)
           .range(offset, offset + _salesPageSize - 1);
 
       for (final row in rows) {
@@ -246,6 +273,82 @@ class AdminSubscriptionNotifier
     return groupedSales;
   }
 
+  Future<List<PopularMedicineSummary>>
+      _getMostPopularMedicines() async {
+    final groupedMedicines = <String, PopularMedicineSummary>{};
+
+    var offset = 0;
+
+    while (true) {
+      final rows = await _dbService.client
+          .from('reservas')
+          .select(
+            'medicamento_id, medicamentos(nome_medicamento)',
+          )
+          .not('medicamento_id', 'is', null)
+          .order('criado_em', ascending: true)
+          .range(offset, offset + _salesPageSize - 1);
+
+      for (final row in rows) {
+        final medicineId =
+            row['medicamento_id']?.toString().trim() ?? '';
+
+        if (medicineId.isEmpty) continue;
+
+        final relation = row['medicamentos'];
+
+        String medicineName = 'Medicamento sem nome';
+
+        if (relation is Map) {
+          medicineName =
+              relation['nome_medicamento']?.toString().trim() ??
+                  medicineName;
+        } else if (relation is List && relation.isNotEmpty) {
+          final first = relation.first;
+
+          if (first is Map) {
+            medicineName =
+                first['nome_medicamento']?.toString().trim() ??
+                    medicineName;
+          }
+        }
+
+        if (medicineName.isEmpty) {
+          medicineName = 'Medicamento sem nome';
+        }
+
+        final previous = groupedMedicines[medicineId];
+
+        groupedMedicines[medicineId] = PopularMedicineSummary(
+          medicineId: medicineId,
+          medicineName: medicineName,
+          reservationCount: (previous?.reservationCount ?? 0) + 1,
+        );
+      }
+
+      if (rows.length < _salesPageSize) {
+        break;
+      }
+
+      offset += _salesPageSize;
+    }
+
+    final result = groupedMedicines.values.toList();
+
+    result.sort((a, b) {
+      final countComparison =
+          b.reservationCount.compareTo(a.reservationCount);
+
+      if (countComparison != 0) return countComparison;
+
+      return a.medicineName.toLowerCase().compareTo(
+            b.medicineName.toLowerCase(),
+          );
+    });
+
+    return result;
+  }
+
   Future<bool> _reloadAdminData({
     String? completedOperation,
   }) async {
@@ -255,7 +358,9 @@ class AdminSubscriptionNotifier
       clearSalesError: true,
       clearExpiredReservationsError: true,
       clearExpiredReservationsCount: true,
+      clearPopularMedicinesError: true,
       salesByPharmacy: const {},
+      popularMedicines: const [],
     );
 
     String? pharmacyError;
@@ -263,6 +368,7 @@ class AdminSubscriptionNotifier
     String? indicatorError;
     String? salesError;
     String? expiredReservationsError;
+    String? popularMedicinesError;
 
     // 1. Carregar farmácias.
     try {
@@ -328,7 +434,6 @@ class AdminSubscriptionNotifier
 
     // 5. Carregar vendas confirmadas por farmácia.
     // Apenas reservas levantadas e confirmadas pelas duas partes.
-    // A consulta é paginada para evitar omissões por limite da API.
     try {
       final groupedSales =
           await _getConfirmedSalesByPharmacy();
@@ -347,6 +452,26 @@ class AdminSubscriptionNotifier
       );
     }
 
+    // 6. Identificar os medicamentos mais reservados.
+    // Inclui todos os estados de reserva.
+    try {
+      final popularMedicines =
+          await _getMostPopularMedicines();
+
+      state = state.copyWith(
+        popularMedicines: popularMedicines,
+        clearPopularMedicinesError: true,
+      );
+    } catch (e) {
+      popularMedicinesError =
+          'Não foi possível carregar os medicamentos mais procurados: $e';
+
+      state = state.copyWith(
+        popularMedicines: const [],
+        popularMedicinesError: popularMedicinesError,
+      );
+    }
+
     final errors = <String>[
       if (pharmacyError != null) pharmacyError,
       if (paymentError != null) paymentError,
@@ -354,6 +479,8 @@ class AdminSubscriptionNotifier
       if (expiredReservationsError != null)
         expiredReservationsError,
       if (salesError != null) salesError,
+      if (popularMedicinesError != null)
+        popularMedicinesError,
     ];
 
     String? finalError;
@@ -393,8 +520,6 @@ class AdminSubscriptionNotifier
         periodMonths: months,
       );
 
-      // A aprovação já foi concluída no servidor.
-      // Uma falha de actualização dos indicadores não anula a operação.
       await _reloadAdminData(
         completedOperation: 'A aprovação do pagamento',
       );
