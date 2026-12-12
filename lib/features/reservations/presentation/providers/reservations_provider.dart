@@ -69,9 +69,10 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
   bool _isFetching = false;
   bool _refreshRequested = false;
+  bool _hasInitializedStatuses = false;
 
-  // Impede notificações repetidas enquanto a lista é actualizada.
-  final Map<String, String> _lastNotifiedStatus = {};
+  // Mantém o último estado conhecido de cada reserva.
+  final Map<String, String> _knownStatuses = {};
 
   Future<void> fetchReservations() async {
     final userId = _userId;
@@ -107,6 +108,31 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
       state = reservations;
 
+      // Na primeira carga, inicializa os estados sem notificar.
+      // Nas cargas seguintes, preserva os estados já detectados
+      // pelo Realtime e regista apenas reservas ainda desconhecidas.
+      if (!_hasInitializedStatuses) {
+        _knownStatuses
+          ..clear()
+          ..addEntries(
+            reservations.map(
+              (reservation) => MapEntry(
+                reservation.id,
+                _normalizeStatus(reservation.status),
+              ),
+            ),
+          );
+
+        _hasInitializedStatuses = true;
+      } else {
+        for (final reservation in reservations) {
+          _knownStatuses.putIfAbsent(
+            reservation.id,
+            () => _normalizeStatus(reservation.status),
+          );
+        }
+      }
+
       _updateLoadState(
         const ReservationsLoadState(hasLoaded: true),
       );
@@ -136,7 +162,9 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   void _handleReservationStatusChange(
     PostgresChangePayload payload,
   ) {
-    if (!mounted || payload.eventType != PostgresChangeEvent.update) {
+    if (!mounted ||
+        !_hasInitializedStatuses ||
+        payload.eventType != PostgresChangeEvent.update) {
       return;
     }
 
@@ -152,41 +180,38 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
       return;
     }
 
-    // A reserva tem de existir na lista previamente carregada.
-    // Isto impede notificações de alterações antigas no primeiro acesso.
-    ReservationModel? previousReservation;
+    final previousStatus = _knownStatuses[reservationId];
 
-    for (final reservation in state) {
-      if (reservation.id == reservationId) {
-        previousReservation = reservation;
+    // Não notifica reservas que não pertenciam ao histórico
+    // inicial ou cujo estado anterior ainda é desconhecido.
+    if (previousStatus == null) return;
+
+    final newStatus = _normalizeStatus(newStatusValue);
+
+    if (previousStatus == newStatus) return;
+
+    // Actualiza imediatamente o registo interno para impedir
+    // notificações duplicadas do mesmo evento.
+    _knownStatuses[reservationId] = newStatus;
+
+    ReservationModel? reservation;
+
+    for (final item in state) {
+      if (item.id == reservationId) {
+        reservation = item;
         break;
       }
     }
 
-    if (previousReservation == null) return;
-
-    final previousStatus = previousReservation.status.trim();
-    final newStatus = newStatusValue.trim();
-
-    final normalizedPrevious = _normalizeStatus(previousStatus);
-    final normalizedNew = _normalizeStatus(newStatus);
-
-    if (normalizedPrevious == normalizedNew) return;
-
-    // Evita duplicados caso cheguem vários eventos antes da actualização.
-    if (_lastNotifiedStatus[reservationId] == normalizedNew) {
-      return;
-    }
-
-    _lastNotifiedStatus[reservationId] = normalizedNew;
+    if (reservation == null) return;
 
     _notifyStatusChange(
       ReservationStatusNotification(
         reservationId: reservationId,
-        medicineName: previousReservation.medicineName,
-        pharmacyName: previousReservation.pharmacyName,
+        medicineName: reservation.medicineName,
+        pharmacyName: reservation.pharmacyName,
         previousStatus: previousStatus,
-        newStatus: newStatus,
+        newStatus: newStatusValue.trim(),
       ),
     );
   }
@@ -214,7 +239,7 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
             _handleReservationStatusChange(payload);
 
-            // Mantém a sincronização completa do histórico.
+            // Mantém o histórico sincronizado com o Supabase.
             unawaited(fetchReservations());
           },
         )
@@ -254,6 +279,9 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
     if (!mounted) return newReservation;
 
+    _knownStatuses[newReservation.id] =
+        _normalizeStatus(newReservation.status);
+
     state = [
       newReservation,
       ...state.where((item) => item.id != newReservation.id),
@@ -279,6 +307,9 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
     );
 
     if (!mounted) return updatedReservation;
+
+    _knownStatuses[reservationId] =
+        _normalizeStatus(updatedReservation.status);
 
     state = state.map((reservation) {
       return reservation.id == reservationId
@@ -333,8 +364,10 @@ final reservationsProvider =
   (ref) {
     final dbService = ref.watch(supabaseDatabaseServiceProvider);
     final user = ref.watch(authProvider).user;
+
     final loadStateController =
         ref.read(reservationsLoadStateProvider.notifier);
+
     final notificationController =
         ref.read(reservationStatusNotificationProvider.notifier);
 
