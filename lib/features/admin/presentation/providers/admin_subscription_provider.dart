@@ -1,5 +1,6 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/services/supabase_database_service.dart';
 import '../../../pharmacies/domain/pharmacy_model.dart';
@@ -163,6 +164,8 @@ class AdminSubscriptionNotifier
     extends StateNotifier<AdminSubscriptionState> {
   final SupabaseDatabaseService _dbService;
 
+  static const int _salesPageSize = 500;
+
   AdminSubscriptionNotifier(this._dbService)
       : super(AdminSubscriptionState(isLoading: true)) {
     loadAdminData();
@@ -170,6 +173,77 @@ class AdminSubscriptionNotifier
 
   Future<void> loadAdminData() async {
     await _reloadAdminData();
+  }
+
+  Map<String, dynamic> _parseIndicators(dynamic result) {
+    if (result is Map) {
+      return Map<String, dynamic>.from(result);
+    }
+
+    if (result is List && result.length == 1 && result.first is Map) {
+      return Map<String, dynamic>.from(result.first as Map);
+    }
+
+    throw Exception(
+      'O Supabase devolveu um formato inesperado para os indicadores.',
+    );
+  }
+
+  Future<int> _getExpiredReservationsCount() async {
+    final count = await _dbService.client
+        .from('reservas')
+        .count(CountOption.exact)
+        .eq('status', 'Expirada');
+
+    return count;
+  }
+
+  Future<Map<String, PharmacySalesSummary>>
+      _getConfirmedSalesByPharmacy() async {
+    final groupedSales = <String, PharmacySalesSummary>{};
+
+    var offset = 0;
+
+    while (true) {
+      final rows = await _dbService.client
+          .from('reservas')
+          .select('farmacia_id, preco_kwanza')
+          .eq('status', 'Levantada')
+          .not('cliente_confirmou_pagamento_em', 'is', null)
+          .not('farmacia_confirmou_pagamento_em', 'is', null)
+          .range(offset, offset + _salesPageSize - 1);
+
+      for (final row in rows) {
+        final pharmacyId = row['farmacia_id']?.toString();
+
+        if (pharmacyId == null || pharmacyId.trim().isEmpty) {
+          continue;
+        }
+
+        final priceValue = row['preco_kwanza'];
+
+        final price = priceValue is num
+            ? priceValue.toDouble()
+            : double.tryParse(priceValue?.toString() ?? '') ?? 0.0;
+
+        final previous = groupedSales[pharmacyId];
+
+        groupedSales[pharmacyId] = PharmacySalesSummary(
+          pharmacyId: pharmacyId,
+          confirmedSales: (previous?.confirmedSales ?? 0) + 1,
+          confirmedValueKz:
+              (previous?.confirmedValueKz ?? 0.0) + price,
+        );
+      }
+
+      if (rows.length < _salesPageSize) {
+        break;
+      }
+
+      offset += _salesPageSize;
+    }
+
+    return groupedSales;
   }
 
   Future<bool> _reloadAdminData({
@@ -217,36 +291,29 @@ class AdminSubscriptionNotifier
           'Os pagamentos de subscrições não estão disponíveis: $e';
     }
 
-    // 3. Carregar indicadores administrativos existentes.
+    // 3. Carregar indicadores administrativos.
     try {
       final result = await _dbService.client.rpc(
         'farclik_obter_indicadores_admin',
       );
 
-      if (result is Map) {
-        state = state.copyWith(
-          indicators: Map<String, dynamic>.from(result),
-        );
-      } else {
-        throw Exception(
-          'O Supabase devolveu um formato inesperado para os indicadores.',
-        );
-      }
+      final parsedIndicators = _parseIndicators(result);
+
+      state = state.copyWith(
+        indicators: parsedIndicators,
+      );
     } catch (e) {
       indicatorError =
           'Não foi possível carregar os indicadores: $e';
     }
 
-    // 4. Contar reservas expiradas.
+    // 4. Contar exactamente as reservas expiradas.
     // Consulta exclusivamente de leitura.
     try {
-      final expiredRows = await _dbService.client
-          .from('reservas')
-          .select('id')
-          .eq('status', 'Expirada');
+      final expiredCount = await _getExpiredReservationsCount();
 
       state = state.copyWith(
-        expiredReservationsCount: expiredRows.length,
+        expiredReservationsCount: expiredCount,
         clearExpiredReservationsError: true,
       );
     } catch (e) {
@@ -259,38 +326,12 @@ class AdminSubscriptionNotifier
       );
     }
 
-    // 5. Carregar vendas confirmadas individualmente por farmácia.
+    // 5. Carregar vendas confirmadas por farmácia.
+    // Apenas reservas levantadas e confirmadas pelas duas partes.
+    // A consulta é paginada para evitar omissões por limite da API.
     try {
-      final result = await _dbService.client
-          .from('reservas')
-          .select('farmacia_id, preco_kwanza')
-          .eq('status', 'Levantada')
-          .not('cliente_confirmou_pagamento_em', 'is', null)
-          .not('farmacia_confirmou_pagamento_em', 'is', null);
-
-      final groupedSales = <String, PharmacySalesSummary>{};
-
-      for (final row in result) {
-        final pharmacyId = row['farmacia_id']?.toString();
-
-        if (pharmacyId == null || pharmacyId.isEmpty) {
-          continue;
-        }
-
-        final priceValue = row['preco_kwanza'];
-        final price = priceValue is num
-            ? priceValue.toDouble()
-            : double.tryParse(priceValue?.toString() ?? '') ?? 0.0;
-
-        final previous = groupedSales[pharmacyId];
-
-        groupedSales[pharmacyId] = PharmacySalesSummary(
-          pharmacyId: pharmacyId,
-          confirmedSales: (previous?.confirmedSales ?? 0) + 1,
-          confirmedValueKz:
-              (previous?.confirmedValueKz ?? 0.0) + price,
-        );
-      }
+      final groupedSales =
+          await _getConfirmedSalesByPharmacy();
 
       state = state.copyWith(
         salesByPharmacy: groupedSales,
@@ -352,6 +393,8 @@ class AdminSubscriptionNotifier
         periodMonths: months,
       );
 
+      // A aprovação já foi concluída no servidor.
+      // Uma falha de actualização dos indicadores não anula a operação.
       await _reloadAdminData(
         completedOperation: 'A aprovação do pagamento',
       );
