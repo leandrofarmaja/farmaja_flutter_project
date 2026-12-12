@@ -22,18 +22,22 @@ class AdminSubscriptionState {
   final List<PharmacyPaymentModel> payments;
   final Map<String, dynamic> indicators;
   final Map<String, PharmacySalesSummary> salesByPharmacy;
+  final int? expiredReservationsCount;
   final bool isLoading;
   final String? error;
   final String? salesError;
+  final String? expiredReservationsError;
 
   AdminSubscriptionState({
     this.pharmacies = const [],
     this.payments = const [],
     this.indicators = const {},
     this.salesByPharmacy = const {},
+    this.expiredReservationsCount,
     this.isLoading = false,
     this.error,
     this.salesError,
+    this.expiredReservationsError,
   });
 
   AdminSubscriptionState copyWith({
@@ -41,21 +45,31 @@ class AdminSubscriptionState {
     List<PharmacyPaymentModel>? payments,
     Map<String, dynamic>? indicators,
     Map<String, PharmacySalesSummary>? salesByPharmacy,
+    int? expiredReservationsCount,
     bool? isLoading,
     String? error,
     String? salesError,
+    String? expiredReservationsError,
     bool clearError = false,
     bool clearSalesError = false,
+    bool clearExpiredReservationsError = false,
+    bool clearExpiredReservationsCount = false,
   }) {
     return AdminSubscriptionState(
       pharmacies: pharmacies ?? this.pharmacies,
       payments: payments ?? this.payments,
       indicators: indicators ?? this.indicators,
       salesByPharmacy: salesByPharmacy ?? this.salesByPharmacy,
+      expiredReservationsCount: clearExpiredReservationsCount
+          ? null
+          : expiredReservationsCount ?? this.expiredReservationsCount,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
       salesError:
           clearSalesError ? null : (salesError ?? this.salesError),
+      expiredReservationsError: clearExpiredReservationsError
+          ? null
+          : expiredReservationsError ?? this.expiredReservationsError,
     );
   }
 
@@ -165,6 +179,8 @@ class AdminSubscriptionNotifier
       isLoading: true,
       clearError: true,
       clearSalesError: true,
+      clearExpiredReservationsError: true,
+      clearExpiredReservationsCount: true,
       salesByPharmacy: const {},
     );
 
@@ -172,6 +188,7 @@ class AdminSubscriptionNotifier
     String? paymentError;
     String? indicatorError;
     String? salesError;
+    String? expiredReservationsError;
 
     // 1. Carregar farmácias.
     try {
@@ -220,7 +237,29 @@ class AdminSubscriptionNotifier
           'Não foi possível carregar os indicadores: $e';
     }
 
-    // 4. Carregar vendas confirmadas individualmente por farmácia.
+    // 4. Contar reservas expiradas.
+    // Consulta exclusivamente de leitura.
+    try {
+      final expiredRows = await _dbService.client
+          .from('reservas')
+          .select('id')
+          .eq('status', 'Expirada');
+
+      state = state.copyWith(
+        expiredReservationsCount: expiredRows.length,
+        clearExpiredReservationsError: true,
+      );
+    } catch (e) {
+      expiredReservationsError =
+          'Não foi possível carregar o total de reservas expiradas: $e';
+
+      state = state.copyWith(
+        expiredReservationsError: expiredReservationsError,
+        clearExpiredReservationsCount: true,
+      );
+    }
+
+    // 5. Carregar vendas confirmadas individualmente por farmácia.
     try {
       final result = await _dbService.client
           .from('reservas')
@@ -271,6 +310,8 @@ class AdminSubscriptionNotifier
       if (pharmacyError != null) pharmacyError,
       if (paymentError != null) paymentError,
       if (indicatorError != null) indicatorError,
+      if (expiredReservationsError != null)
+        expiredReservationsError,
       if (salesError != null) salesError,
     ];
 
