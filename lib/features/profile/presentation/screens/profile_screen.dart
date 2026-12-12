@@ -1,25 +1,90 @@
+
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/services/supabase_storage_service.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 
-class ProfileScreen extends ConsumerWidget {
+class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
+  @override
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   static const Color _muted = Color(0xFF64748B);
 
+  Future<void> _changeAvatar() async {
+    final picker = ImagePicker();
+
+    final selected = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 85,
+      maxWidth: 1200,
+      maxHeight: 1200,
+    );
+
+    if (selected == null || !mounted) return;
+
+    Uint8List bytes;
+
+    try {
+      bytes = await selected.readAsBytes();
+    } catch (_) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Não foi possível ler a fotografia seleccionada.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final success = await ref
+        .read(authProvider.notifier)
+        .updateUserAvatar(
+          fileBytes: bytes,
+          fileName: selected.name,
+        );
+
+    if (!mounted) return;
+
+    final error = ref.read(authProvider).error;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          success
+              ? 'Fotografia de perfil actualizada.'
+              : (error ?? 'Não foi possível actualizar a fotografia.'),
+        ),
+        backgroundColor:
+            success ? const Color(0xFF15803D) : AppColors.danger,
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
     final user = authState.user;
 
     if (user == null) {
       return Scaffold(
         backgroundColor: Colors.white,
-        appBar: AppBar(title: const Text('O meu perfil')),
+        appBar: AppBar(
+          title: const Text('O meu perfil'),
+        ),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(28),
@@ -48,7 +113,10 @@ class ProfileScreen extends ConsumerWidget {
                 const Text(
                   'Inicie sessão para consultar o seu perfil e as suas reservas.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: _muted, height: 1.55),
+                  style: TextStyle(
+                    color: _muted,
+                    height: 1.55,
+                  ),
                 ),
                 const SizedBox(height: 26),
                 SizedBox(
@@ -135,6 +203,9 @@ class ProfileScreen extends ConsumerWidget {
               roleLabel: roleLabel,
               roleColor: roleColor,
               roleBackground: roleBackground,
+              avatarPath: user.avatarPath,
+              canEditAvatar: isCustomer,
+              onEditAvatar: _changeAvatar,
             ).animate().fadeIn(duration: 450.ms).slideY(
                   begin: 0.08,
                   end: 0,
@@ -189,11 +260,13 @@ class ProfileScreen extends ConsumerWidget {
                   ),
                 ],
               ],
-            ).animate().fadeIn(delay: 100.ms, duration: 450.ms).slideY(
+            ).animate().fadeIn(
+                  delay: 100.ms,
+                  duration: 450.ms,
+                ).slideY(
                   begin: 0.06,
                   end: 0,
                 ),
-
             if (isCustomer) ...[
               const SizedBox(height: 18),
               OutlinedButton.icon(
@@ -212,11 +285,12 @@ class ProfileScreen extends ConsumerWidget {
                 icon: const Icon(Icons.edit_outlined),
                 label: const Text(
                   'Editar os meus dados',
-                  style: TextStyle(fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],
-
             if (isPharmacy) ...[
               const SizedBox(height: 26),
               _AccessCard(
@@ -227,7 +301,10 @@ class ProfileScreen extends ConsumerWidget {
                 color: AppColors.secondary,
                 background: const Color(0xFFEAF8F5),
                 onTap: () => context.push('/pharmacy-dashboard'),
-              ).animate().fadeIn(delay: 180.ms, duration: 450.ms),
+              ).animate().fadeIn(
+                    delay: 180.ms,
+                    duration: 450.ms,
+                  ),
             ],
             if (isAdmin) ...[
               const SizedBox(height: 26),
@@ -239,14 +316,19 @@ class ProfileScreen extends ConsumerWidget {
                 color: const Color(0xFF1D4ED8),
                 background: const Color(0xFFEFF6FF),
                 onTap: () => context.push('/admin/subscriptions'),
-              ).animate().fadeIn(delay: 180.ms, duration: 450.ms),
+              ).animate().fadeIn(
+                    delay: 180.ms,
+                    duration: 450.ms,
+                  ),
             ],
             const SizedBox(height: 30),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 foregroundColor: AppColors.danger,
                 backgroundColor: Colors.white,
-                side: const BorderSide(color: Color(0xFFF3D5D5)),
+                side: const BorderSide(
+                  color: Color(0xFFF3D5D5),
+                ),
                 minimumSize: const Size.fromHeight(54),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(17),
@@ -255,7 +337,9 @@ class ProfileScreen extends ConsumerWidget {
               icon: const Icon(Icons.logout_rounded),
               label: const Text(
                 'Terminar sessão',
-                style: TextStyle(fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               onPressed: authState.isLoading
                   ? null
@@ -574,16 +658,23 @@ class _EditField extends StatelessWidget {
       validator: validator,
       decoration: InputDecoration(
         labelText: label,
-        prefixIcon: Icon(icon, color: AppColors.primaryDark),
+        prefixIcon: Icon(
+          icon,
+          color: AppColors.primaryDark,
+        ),
         filled: true,
         fillColor: const Color(0xFFF9FCFA),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(15),
-          borderSide: const BorderSide(color: Color(0xFFE2ECE5)),
+          borderSide: const BorderSide(
+            color: Color(0xFFE2ECE5),
+          ),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(15),
-          borderSide: const BorderSide(color: Color(0xFFE2ECE5)),
+          borderSide: const BorderSide(
+            color: Color(0xFFE2ECE5),
+          ),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(15),
@@ -597,13 +688,16 @@ class _EditField extends StatelessWidget {
   }
 }
 
-class _ProfileHero extends StatelessWidget {
+class _ProfileHero extends ConsumerWidget {
   final String fullName;
   final String email;
   final String initials;
   final String roleLabel;
   final Color roleColor;
   final Color roleBackground;
+  final String? avatarPath;
+  final bool canEditAvatar;
+  final VoidCallback onEditAvatar;
 
   const _ProfileHero({
     required this.fullName,
@@ -612,17 +706,33 @@ class _ProfileHero extends StatelessWidget {
     required this.roleLabel,
     required this.roleColor,
     required this.roleBackground,
+    required this.avatarPath,
+    required this.canEditAvatar,
+    required this.onEditAvatar,
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final path = avatarPath?.trim() ?? '';
+
+    final avatarFuture = path.isEmpty
+        ? null
+        : ref.read(supabaseStorageServiceProvider).createSignedUrl(
+              bucket: SupabaseStorageService.avatarsBucket,
+              path: path,
+              expiresInSeconds: 3600,
+            );
+
     return Container(
       padding: const EdgeInsets.fromLTRB(22, 26, 22, 24),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF168B48), Color(0xFF0F766E)],
+          colors: [
+            Color(0xFF168B48),
+            Color(0xFF0F766E),
+          ],
         ),
         borderRadius: BorderRadius.circular(28),
         boxShadow: [
@@ -643,17 +753,59 @@ class _ProfileHero extends StatelessWidget {
                 color: Colors.white.withValues(alpha: 0.65),
               ),
             ),
-            child: CircleAvatar(
-              radius: 39,
-              backgroundColor: Colors.white,
-              child: Text(
-                initials,
-                style: const TextStyle(
-                  color: AppColors.primaryDark,
-                  fontSize: 25,
-                  fontWeight: FontWeight.w800,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                CircleAvatar(
+                  radius: 39,
+                  backgroundColor: Colors.white,
+                  child: avatarFuture == null
+                      ? _avatarInitials()
+                      : FutureBuilder<String>(
+                          future: avatarFuture,
+                          builder: (context, snapshot) {
+                            if (snapshot.connectionState ==
+                                    ConnectionState.done &&
+                                snapshot.hasData &&
+                                snapshot.data!.isNotEmpty) {
+                              return CircleAvatar(
+                                radius: 39,
+                                backgroundColor: Colors.white,
+                                backgroundImage:
+                                    NetworkImage(snapshot.data!),
+                                onBackgroundImageError: (_, __) {},
+                              );
+                            }
+
+                            return _avatarInitials();
+                          },
+                        ),
                 ),
-              ),
+                if (canEditAvatar)
+                  Positioned(
+                    right: -3,
+                    bottom: -2,
+                    child: Material(
+                      color: Colors.white,
+                      shape: const CircleBorder(),
+                      elevation: 3,
+                      child: InkWell(
+                        onTap: ref.watch(authProvider).isLoading
+                            ? null
+                            : onEditAvatar,
+                        customBorder: const CircleBorder(),
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Icon(
+                            Icons.camera_alt_rounded,
+                            size: 17,
+                            color: AppColors.primaryDark,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(height: 16),
@@ -713,6 +865,17 @@ class _ProfileHero extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _avatarInitials() {
+    return Text(
+      initials,
+      style: const TextStyle(
+        color: AppColors.primaryDark,
+        fontSize: 25,
+        fontWeight: FontWeight.w800,
       ),
     );
   }
@@ -822,7 +985,10 @@ class _ProfileInfoTile extends StatelessWidget {
         height: 43,
         decoration: BoxDecoration(
           gradient: const LinearGradient(
-            colors: [Color(0xFFE8F8ED), Color(0xFFF3FBF5)],
+            colors: [
+              Color(0xFFE8F8ED),
+              Color(0xFFF3FBF5),
+            ],
           ),
           borderRadius: BorderRadius.circular(14),
         ),
@@ -897,7 +1063,11 @@ class _AccessCard extends StatelessWidget {
                   color: Colors.white.withValues(alpha: 0.8),
                   borderRadius: BorderRadius.circular(15),
                 ),
-                child: Icon(icon, size: 25, color: color),
+                child: Icon(
+                  icon,
+                  size: 25,
+                  color: color,
+                ),
               ),
               const SizedBox(width: 14),
               Expanded(
