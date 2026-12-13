@@ -672,6 +672,75 @@ class _AdminSubscriptionsScreenState
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          _buildPopularMedicineCard(state),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // MEDICAMENTO MAIS PROCURADO
+  // ============================================================
+
+  Widget _buildPopularMedicineCard(AdminSubscriptionState state) {
+    final medicine = state.mostPopularMedicine;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFF16A34A).withValues(alpha: 0.22),
+        ),
+      ),
+      child: Row(
+        children: [
+          const CircleAvatar(
+            backgroundColor: Color(0xFFDCFCE7),
+            child: Icon(
+              Icons.medication_outlined,
+              color: Color(0xFF15803D),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Medicamento mais procurado',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF166534),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  medicine?.medicineName ?? 'Sem dados disponíveis',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF15803D),
+                  ),
+                ),
+                if (medicine != null)
+                  Text(
+                    '${medicine.reservationCount} '
+                    '${medicine.reservationCount == 1 ? 'reserva' : 'reservas'}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF166534),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -910,6 +979,39 @@ class _AdminSubscriptionsScreenState
                     'Não foi possível carregar os indicadores de vendas. '
                     'Verifique as permissões de leitura da tabela de reservas. '
                     'Detalhe: ${state.salesError}',
+                    style: TextStyle(
+                      color: Colors.orange.shade900,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+        if (state.popularMedicinesError != null &&
+            state.popularMedicinesError!.trim().isNotEmpty)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.orange.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: Colors.orange.shade200,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  color: Colors.orange.shade900,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Não foi possível carregar os medicamentos mais procurados. '
+                    'Detalhe: ${state.popularMedicinesError}',
                     style: TextStyle(
                       color: Colors.orange.shade900,
                       fontSize: 11,
