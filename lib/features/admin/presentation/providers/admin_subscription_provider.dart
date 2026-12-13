@@ -30,18 +30,32 @@ class PopularMedicineSummary {
   });
 }
 
+class PlatformPeriodSummary {
+  final int reservations;
+  final int confirmedSales;
+  final double confirmedSalesValueKz;
+
+  const PlatformPeriodSummary({
+    this.reservations = 0,
+    this.confirmedSales = 0,
+    this.confirmedSalesValueKz = 0,
+  });
+}
+
 class AdminSubscriptionState {
   final List<PharmacyModel> pharmacies;
   final List<PharmacyPaymentModel> payments;
   final Map<String, dynamic> indicators;
   final Map<String, PharmacySalesSummary> salesByPharmacy;
   final List<PopularMedicineSummary> popularMedicines;
+  final Map<String, PlatformPeriodSummary> periodicStats;
   final int? expiredReservationsCount;
   final bool isLoading;
   final String? error;
   final String? salesError;
   final String? expiredReservationsError;
   final String? popularMedicinesError;
+  final String? periodicStatsError;
 
   AdminSubscriptionState({
     this.pharmacies = const [],
@@ -49,12 +63,14 @@ class AdminSubscriptionState {
     this.indicators = const {},
     this.salesByPharmacy = const {},
     this.popularMedicines = const [],
+    this.periodicStats = const {},
     this.expiredReservationsCount,
     this.isLoading = false,
     this.error,
     this.salesError,
     this.expiredReservationsError,
     this.popularMedicinesError,
+    this.periodicStatsError,
   });
 
   AdminSubscriptionState copyWith({
@@ -63,17 +79,20 @@ class AdminSubscriptionState {
     Map<String, dynamic>? indicators,
     Map<String, PharmacySalesSummary>? salesByPharmacy,
     List<PopularMedicineSummary>? popularMedicines,
+    Map<String, PlatformPeriodSummary>? periodicStats,
     int? expiredReservationsCount,
     bool? isLoading,
     String? error,
     String? salesError,
     String? expiredReservationsError,
     String? popularMedicinesError,
+    String? periodicStatsError,
     bool clearError = false,
     bool clearSalesError = false,
     bool clearExpiredReservationsError = false,
     bool clearExpiredReservationsCount = false,
     bool clearPopularMedicinesError = false,
+    bool clearPeriodicStatsError = false,
   }) {
     return AdminSubscriptionState(
       pharmacies: pharmacies ?? this.pharmacies,
@@ -81,19 +100,22 @@ class AdminSubscriptionState {
       indicators: indicators ?? this.indicators,
       salesByPharmacy: salesByPharmacy ?? this.salesByPharmacy,
       popularMedicines: popularMedicines ?? this.popularMedicines,
+      periodicStats: periodicStats ?? this.periodicStats,
       expiredReservationsCount: clearExpiredReservationsCount
           ? null
           : expiredReservationsCount ?? this.expiredReservationsCount,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
-      salesError:
-          clearSalesError ? null : (salesError ?? this.salesError),
+      salesError: clearSalesError ? null : (salesError ?? this.salesError),
       expiredReservationsError: clearExpiredReservationsError
           ? null
           : expiredReservationsError ?? this.expiredReservationsError,
       popularMedicinesError: clearPopularMedicinesError
           ? null
           : popularMedicinesError ?? this.popularMedicinesError,
+      periodicStatsError: clearPeriodicStatsError
+          ? null
+          : periodicStatsError ?? this.periodicStatsError,
     );
   }
 
@@ -137,6 +159,15 @@ class AdminSubscriptionState {
 
   PopularMedicineSummary? get mostPopularMedicine =>
       popularMedicines.isEmpty ? null : popularMedicines.first;
+
+  PlatformPeriodSummary get dailyStats =>
+      periodicStats['daily'] ?? const PlatformPeriodSummary();
+
+  PlatformPeriodSummary get weeklyStats =>
+      periodicStats['weekly'] ?? const PlatformPeriodSummary();
+
+  PlatformPeriodSummary get monthlyStats =>
+      periodicStats['monthly'] ?? const PlatformPeriodSummary();
 
   int get activeCount => _indicatorInt(
         'farmacias_activas',
@@ -215,6 +246,15 @@ class AdminSubscriptionNotifier
     );
   }
 
+  DateTime? _parseDate(dynamic value) {
+    if (value == null) return null;
+
+    final text = value.toString().trim();
+    if (text.isEmpty) return null;
+
+    return DateTime.tryParse(text)?.toLocal();
+  }
+
   Future<int> _getExpiredReservationsCount() async {
     final count = await _dbService.client
         .from('reservas')
@@ -263,9 +303,7 @@ class AdminSubscriptionNotifier
         );
       }
 
-      if (rows.length < _salesPageSize) {
-        break;
-      }
+      if (rows.length < _salesPageSize) break;
 
       offset += _salesPageSize;
     }
@@ -282,9 +320,7 @@ class AdminSubscriptionNotifier
     while (true) {
       final rows = await _dbService.client
           .from('reservas')
-          .select(
-            'medicamento_id, medicamentos(nome_medicamento)',
-          )
+          .select('medicamento_id, medicamentos(nome_medicamento)')
           .not('medicamento_id', 'is', null)
           .order('criado_em', ascending: true)
           .range(offset, offset + _salesPageSize - 1);
@@ -296,7 +332,6 @@ class AdminSubscriptionNotifier
         if (medicineId.isEmpty) continue;
 
         final relation = row['medicamentos'];
-
         String medicineName = 'Medicamento sem nome';
 
         if (relation is Map) {
@@ -326,9 +361,7 @@ class AdminSubscriptionNotifier
         );
       }
 
-      if (rows.length < _salesPageSize) {
-        break;
-      }
+      if (rows.length < _salesPageSize) break;
 
       offset += _salesPageSize;
     }
@@ -349,6 +382,124 @@ class AdminSubscriptionNotifier
     return result;
   }
 
+  Future<Map<String, PlatformPeriodSummary>>
+      _getPeriodicPlatformStats() async {
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final weekStart = todayStart.subtract(const Duration(days: 6));
+    final monthStart = DateTime(now.year, now.month, 1);
+
+    var dailyReservations = 0;
+    var weeklyReservations = 0;
+    var monthlyReservations = 0;
+
+    var dailySales = 0;
+    var weeklySales = 0;
+    var monthlySales = 0;
+
+    var dailySalesValue = 0.0;
+    var weeklySalesValue = 0.0;
+    var monthlySalesValue = 0.0;
+
+    var offset = 0;
+
+    while (true) {
+      final rows = await _dbService.client
+          .from('reservas')
+          .select(
+            'status, criado_em, preco_kwanza, '
+            'cliente_confirmou_pagamento_em, '
+            'farmacia_confirmou_pagamento_em',
+          )
+          .order('criado_em', ascending: true)
+          .range(offset, offset + _salesPageSize - 1);
+
+      for (final row in rows) {
+        final createdAt = _parseDate(row['criado_em']);
+
+        if (createdAt != null) {
+          if (!createdAt.isBefore(todayStart) &&
+              !createdAt.isAfter(now)) {
+            dailyReservations++;
+          }
+
+          if (!createdAt.isBefore(weekStart) &&
+              !createdAt.isAfter(now)) {
+            weeklyReservations++;
+          }
+
+          if (!createdAt.isBefore(monthStart) &&
+              !createdAt.isAfter(now)) {
+            monthlyReservations++;
+          }
+        }
+
+        final isCompleted = row['status'] == 'Levantada';
+        if (!isCompleted) continue;
+
+        final clientConfirmation =
+            _parseDate(row['cliente_confirmou_pagamento_em']);
+        final pharmacyConfirmation =
+            _parseDate(row['farmacia_confirmou_pagamento_em']);
+
+        if (clientConfirmation == null ||
+            pharmacyConfirmation == null) {
+          continue;
+        }
+
+        // A venda só fica concluída quando chega a segunda confirmação.
+        final completedAt =
+            clientConfirmation.isAfter(pharmacyConfirmation)
+                ? clientConfirmation
+                : pharmacyConfirmation;
+
+        final priceValue = row['preco_kwanza'];
+        final price = priceValue is num
+            ? priceValue.toDouble()
+            : double.tryParse(priceValue?.toString() ?? '') ?? 0.0;
+
+        if (!completedAt.isAfter(now)) {
+          if (!completedAt.isBefore(todayStart)) {
+            dailySales++;
+            dailySalesValue += price;
+          }
+
+          if (!completedAt.isBefore(weekStart)) {
+            weeklySales++;
+            weeklySalesValue += price;
+          }
+
+          if (!completedAt.isBefore(monthStart)) {
+            monthlySales++;
+            monthlySalesValue += price;
+          }
+        }
+      }
+
+      if (rows.length < _salesPageSize) break;
+
+      offset += _salesPageSize;
+    }
+
+    return {
+      'daily': PlatformPeriodSummary(
+        reservations: dailyReservations,
+        confirmedSales: dailySales,
+        confirmedSalesValueKz: dailySalesValue,
+      ),
+      'weekly': PlatformPeriodSummary(
+        reservations: weeklyReservations,
+        confirmedSales: weeklySales,
+        confirmedSalesValueKz: weeklySalesValue,
+      ),
+      'monthly': PlatformPeriodSummary(
+        reservations: monthlyReservations,
+        confirmedSales: monthlySales,
+        confirmedSalesValueKz: monthlySalesValue,
+      ),
+    };
+  }
+
   Future<bool> _reloadAdminData({
     String? completedOperation,
   }) async {
@@ -359,8 +510,10 @@ class AdminSubscriptionNotifier
       clearExpiredReservationsError: true,
       clearExpiredReservationsCount: true,
       clearPopularMedicinesError: true,
+      clearPeriodicStatsError: true,
       salesByPharmacy: const {},
       popularMedicines: const [],
+      periodicStats: const {},
     );
 
     String? pharmacyError;
@@ -369,26 +522,18 @@ class AdminSubscriptionNotifier
     String? salesError;
     String? expiredReservationsError;
     String? popularMedicinesError;
+    String? periodicStatsError;
 
-    // 1. Carregar farmácias.
     try {
       final pharmList = await _dbService.getPharmacies();
-
-      state = state.copyWith(
-        pharmacies: pharmList,
-      );
+      state = state.copyWith(pharmacies: pharmList);
     } catch (e) {
-      pharmacyError =
-          'Não foi possível carregar as farmácias: $e';
+      pharmacyError = 'Não foi possível carregar as farmácias: $e';
     }
 
-    // 2. Carregar pagamentos de subscrições.
     try {
       final payList = await _dbService.getAllPharmacyPayments();
-
-      state = state.copyWith(
-        payments: payList,
-      );
+      state = state.copyWith(payments: payList);
     } on UnsupportedError catch (e) {
       paymentError =
           'Os pagamentos de subscrições ainda não estão implementados: $e';
@@ -397,24 +542,18 @@ class AdminSubscriptionNotifier
           'Os pagamentos de subscrições não estão disponíveis: $e';
     }
 
-    // 3. Carregar indicadores administrativos.
     try {
       final result = await _dbService.client.rpc(
         'farclik_obter_indicadores_admin',
       );
 
-      final parsedIndicators = _parseIndicators(result);
-
       state = state.copyWith(
-        indicators: parsedIndicators,
+        indicators: _parseIndicators(result),
       );
     } catch (e) {
-      indicatorError =
-          'Não foi possível carregar os indicadores: $e';
+      indicatorError = 'Não foi possível carregar os indicadores: $e';
     }
 
-    // 4. Contar exactamente as reservas expiradas.
-    // Consulta exclusivamente de leitura.
     try {
       final expiredCount = await _getExpiredReservationsCount();
 
@@ -432,11 +571,8 @@ class AdminSubscriptionNotifier
       );
     }
 
-    // 5. Carregar vendas confirmadas por farmácia.
-    // Apenas reservas levantadas e confirmadas pelas duas partes.
     try {
-      final groupedSales =
-          await _getConfirmedSalesByPharmacy();
+      final groupedSales = await _getConfirmedSalesByPharmacy();
 
       state = state.copyWith(
         salesByPharmacy: groupedSales,
@@ -452,11 +588,8 @@ class AdminSubscriptionNotifier
       );
     }
 
-    // 6. Identificar os medicamentos mais reservados.
-    // Inclui todos os estados de reserva.
     try {
-      final popularMedicines =
-          await _getMostPopularMedicines();
+      final popularMedicines = await _getMostPopularMedicines();
 
       state = state.copyWith(
         popularMedicines: popularMedicines,
@@ -472,15 +605,31 @@ class AdminSubscriptionNotifier
       );
     }
 
+    try {
+      final periodicStats = await _getPeriodicPlatformStats();
+
+      state = state.copyWith(
+        periodicStats: periodicStats,
+        clearPeriodicStatsError: true,
+      );
+    } catch (e) {
+      periodicStatsError =
+          'Não foi possível carregar as estatísticas por período: $e';
+
+      state = state.copyWith(
+        periodicStats: const {},
+        periodicStatsError: periodicStatsError,
+      );
+    }
+
     final errors = <String>[
       if (pharmacyError != null) pharmacyError,
       if (paymentError != null) paymentError,
       if (indicatorError != null) indicatorError,
-      if (expiredReservationsError != null)
-        expiredReservationsError,
+      if (expiredReservationsError != null) expiredReservationsError,
       if (salesError != null) salesError,
-      if (popularMedicinesError != null)
-        popularMedicinesError,
+      if (popularMedicinesError != null) popularMedicinesError,
+      if (periodicStatsError != null) periodicStatsError,
     ];
 
     String? finalError;
@@ -527,8 +676,7 @@ class AdminSubscriptionNotifier
       return true;
     } on UnsupportedError catch (e) {
       state = state.copyWith(
-        error:
-            'A aprovação de pagamentos ainda não está disponível: $e',
+        error: 'A aprovação de pagamentos ainda não está disponível: $e',
       );
       return false;
     } catch (e) {
@@ -558,8 +706,7 @@ class AdminSubscriptionNotifier
       return true;
     } on UnsupportedError catch (e) {
       state = state.copyWith(
-        error:
-            'A rejeição de pagamentos ainda não está disponível: $e',
+        error: 'A rejeição de pagamentos ainda não está disponível: $e',
       );
       return false;
     } catch (e) {
@@ -591,8 +738,7 @@ class AdminSubscriptionNotifier
       return true;
     } on UnsupportedError catch (e) {
       state = state.copyWith(
-        error:
-            'A alteração de subscrições ainda não está disponível: $e',
+        error: 'A alteração de subscrições ainda não está disponível: $e',
       );
       return false;
     } catch (e) {
