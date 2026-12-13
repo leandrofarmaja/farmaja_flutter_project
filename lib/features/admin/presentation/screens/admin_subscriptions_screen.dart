@@ -496,13 +496,8 @@ class _AdminSubscriptionsScreenState
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Actualizar Dados',
             onPressed: () {
-              ref
-                  .read(adminSubscriptionProvider.notifier)
-                  .loadAdminData();
-
-              ref
-                  .read(adminReviewsProvider.notifier)
-                  .loadReviewsData();
+              ref.read(adminSubscriptionProvider.notifier).loadAdminData();
+              ref.read(adminReviewsProvider.notifier).loadReviewsData();
             },
           ),
           IconButton(
@@ -672,10 +667,183 @@ class _AdminSubscriptionsScreenState
               ),
             ],
           ),
+          const SizedBox(height: 14),
+          _buildPeriodicStatsCard(state),
           const SizedBox(height: 12),
           _buildPopularMedicineCard(state),
         ],
       ),
+    );
+  }
+
+  // ============================================================
+  // ESTATÍSTICAS DIÁRIAS, SEMANAIS E MENSAIS
+  // ============================================================
+
+  Widget _buildPeriodicStatsCard(AdminSubscriptionState state) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFF16A34A).withValues(alpha: 0.22),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.035),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.analytics_outlined,
+                color: Color(0xFF15803D),
+                size: 21,
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Desempenho da plataforma',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Reservas e vendas com pagamento confirmado',
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.black54,
+            ),
+          ),
+          const SizedBox(height: 14),
+          _buildPeriodRow(
+            'Hoje',
+            state.dailyStats,
+            Icons.today_outlined,
+          ),
+          const Divider(height: 20),
+          _buildPeriodRow(
+            'Últimos 7 dias',
+            state.weeklyStats,
+            Icons.date_range_outlined,
+          ),
+          const Divider(height: 20),
+          _buildPeriodRow(
+            'Este mês',
+            state.monthlyStats,
+            Icons.calendar_month_outlined,
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'As reservas são contabilizadas pela data de criação. '
+            'As vendas são contabilizadas pela data da segunda confirmação.',
+            style: TextStyle(
+              fontSize: 10,
+              color: Colors.black54,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPeriodRow(
+    String label,
+    PlatformPeriodSummary summary,
+    IconData icon,
+  ) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: const Color(0xFFDCFCE7),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Icon(
+            icon,
+            color: const Color(0xFF15803D),
+            size: 19,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 12,
+                runSpacing: 5,
+                children: [
+                  _periodMetric(
+                    'Reservas',
+                    summary.reservations.toString(),
+                    Colors.deepPurple,
+                  ),
+                  _periodMetric(
+                    'Vendas',
+                    summary.confirmedSales.toString(),
+                    Colors.green.shade800,
+                  ),
+                  _periodMetric(
+                    'Valor vendido',
+                    _formatKz(summary.confirmedSalesValueKz),
+                    Colors.blue.shade800,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _periodMetric(String label, String value, Color color) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10,
+            color: Colors.black54,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w900,
+            color: color,
+          ),
+        ),
+      ],
     );
   }
 
@@ -923,103 +1091,34 @@ class _AdminSubscriptionsScreenState
 
         if (state.expiredReservationsError != null &&
             state.expiredReservationsError!.trim().isNotEmpty)
-          Container(
-            margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.red.shade50,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: Colors.red.shade200,
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.warning_amber_rounded,
-                  color: Colors.red.shade900,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Não foi possível carregar a contagem de reservas expiradas. '
-                    'Verifique as permissões de leitura da tabela de reservas. '
-                    'Detalhe: ${state.expiredReservationsError}',
-                    style: TextStyle(
-                      color: Colors.red.shade900,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+          _buildErrorNotice(
+            'Não foi possível carregar a contagem de reservas expiradas. '
+            'Detalhe: ${state.expiredReservationsError}',
+            Colors.red,
           ),
 
         if (state.salesError != null &&
             state.salesError!.trim().isNotEmpty)
-          Container(
-            margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.orange.shade50,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: Colors.orange.shade200,
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.warning_amber_rounded,
-                  color: Colors.orange.shade900,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Não foi possível carregar os indicadores de vendas. '
-                    'Verifique as permissões de leitura da tabela de reservas. '
-                    'Detalhe: ${state.salesError}',
-                    style: TextStyle(
-                      color: Colors.orange.shade900,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+          _buildErrorNotice(
+            'Não foi possível carregar os indicadores de vendas. '
+            'Detalhe: ${state.salesError}',
+            Colors.orange,
           ),
 
         if (state.popularMedicinesError != null &&
             state.popularMedicinesError!.trim().isNotEmpty)
-          Container(
-            margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.orange.shade50,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: Colors.orange.shade200,
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.warning_amber_rounded,
-                  color: Colors.orange.shade900,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Não foi possível carregar os medicamentos mais procurados. '
-                    'Detalhe: ${state.popularMedicinesError}',
-                    style: TextStyle(
-                      color: Colors.orange.shade900,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+          _buildErrorNotice(
+            'Não foi possível carregar os medicamentos mais procurados. '
+            'Detalhe: ${state.popularMedicinesError}',
+            Colors.orange,
+          ),
+
+        if (state.periodicStatsError != null &&
+            state.periodicStatsError!.trim().isNotEmpty)
+          _buildErrorNotice(
+            'Não foi possível carregar as estatísticas por período. '
+            'Detalhe: ${state.periodicStatsError}',
+            Colors.orange,
           ),
 
         Container(
@@ -1186,7 +1285,6 @@ class _AdminSubscriptionsScreenState
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-
                       _buildPharmacySalesSummary(state, pharm),
                     ],
                   ),
@@ -1232,6 +1330,36 @@ class _AdminSubscriptionsScreenState
             );
           }),
       ],
+    );
+  }
+
+  Widget _buildErrorNotice(String message, MaterialColor color) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.shade50,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.shade200),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            color: color.shade900,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                color: color.shade900,
+                fontSize: 11,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
