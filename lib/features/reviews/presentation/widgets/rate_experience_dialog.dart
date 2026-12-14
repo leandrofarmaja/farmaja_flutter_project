@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -352,16 +353,16 @@ class _RateExperienceDialogState
                       color: const Color(0xFFF3D48B),
                     ),
                   ),
-                  child: Row(
+                  child: const Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.info_outline_rounded,
                         color: Color(0xFF9A6700),
                         size: 20,
                       ),
-                      const SizedBox(width: 10),
-                      const Expanded(
+                      SizedBox(width: 10),
+                      Expanded(
                         child: Text(
                           'Avaliações com 1 ou 2 estrelas devem ser analisadas antes de serem publicadas.',
                           style: TextStyle(
