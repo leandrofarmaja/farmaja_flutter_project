@@ -1,3 +1,4 @@
+
 import 'dart:async';
 import 'dart:ui' show FontFeature;
 
@@ -44,6 +45,46 @@ class ReservationsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Escuta as alterações de estado das reservas em tempo real.
+    ref.listen<ReservationStatusNotification?>(
+      reservationStatusNotificationProvider,
+      (previous, next) {
+        if (next == null) return;
+
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 4),
+              backgroundColor: const Color(0xFF173B57),
+              content: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    next.title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    next.message,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+          );
+
+        ref
+            .read(reservationStatusNotificationProvider.notifier)
+            .state = null;
+      },
+    );
+
     final reservations = ref.watch(reservationsProvider);
     final loadState = ref.watch(reservationsLoadStateProvider);
     final notifier = ref.read(reservationsProvider.notifier);
@@ -664,6 +705,7 @@ class _ReservationCardState extends State<_ReservationCard> {
       reservation.clienteConfirmouPagamentoEm != null &&
       reservation.farmaciaConfirmouPagamentoEm != null;
 
+  // Mantém o pagamento confirmado distinto do levantamento concluído.
   bool get _isSaleRegistered =>
       _isPaid && _bothPaymentsConfirmed;
 
