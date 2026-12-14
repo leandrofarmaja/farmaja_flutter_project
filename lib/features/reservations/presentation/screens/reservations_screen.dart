@@ -45,7 +45,6 @@ class ReservationsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Escuta as alterações de estado das reservas em tempo real.
     ref.listen<ReservationStatusNotification?>(
       reservationStatusNotificationProvider,
       (previous, next) {
@@ -705,9 +704,15 @@ class _ReservationCardState extends State<_ReservationCard> {
       reservation.clienteConfirmouPagamentoEm != null &&
       reservation.farmaciaConfirmouPagamentoEm != null;
 
-  // Mantém o pagamento confirmado distinto do levantamento concluído.
-  bool get _isSaleRegistered =>
+  // Pagamento confirmado pelas duas partes, independentemente
+  // de o levantamento físico já ter sido concluído.
+  bool get _isPaymentConfirmed =>
       _isPaid && _bothPaymentsConfirmed;
+
+  // Uma venda só é registada quando existe levantamento concluído
+  // e confirmação de pagamento pelo cliente e pela farmácia.
+  bool get _isSaleRegistered =>
+      _isCompleted && _bothPaymentsConfirmed;
 
   bool get _canRate => _isCompleted && !reservation.isReviewed;
 
@@ -725,7 +730,7 @@ class _ReservationCardState extends State<_ReservationCard> {
   }
 
   bool get _deadlineReached {
-    if (_isSaleRegistered || _isCompleted || _isExpired) {
+    if (_isPaymentConfirmed || _isCompleted || _isExpired) {
       return false;
     }
 
@@ -739,12 +744,12 @@ class _ReservationCardState extends State<_ReservationCard> {
       reservation.pickupCode.isNotEmpty &&
       !_isExpired &&
       !_isCompleted &&
-      !_isSaleRegistered &&
+      !_isPaymentConfirmed &&
       !_qrWasValidated &&
       !_deadlineReached;
 
   Color get _statusColor {
-    if (_isCompleted || _isSaleRegistered) {
+    if (_isCompleted || _isPaymentConfirmed) {
       return AppColors.success;
     }
 
@@ -759,7 +764,7 @@ class _ReservationCardState extends State<_ReservationCard> {
 
   String get _statusText {
     if (_isCompleted) return 'Levantada';
-    if (_isSaleRegistered) return 'Pagamento confirmado';
+    if (_isPaymentConfirmed) return 'Pagamento confirmado';
     if (_isExpired) return 'Expirada';
     if (_deadlineReached) return 'Prazo terminado';
     if (_isAwaitingPayment) return 'Aguardando confirmação';
@@ -769,7 +774,7 @@ class _ReservationCardState extends State<_ReservationCard> {
 
   IconData get _statusIcon {
     if (_isCompleted) return Icons.check_circle_rounded;
-    if (_isSaleRegistered) return Icons.verified_rounded;
+    if (_isPaymentConfirmed) return Icons.verified_rounded;
 
     if (_isExpired || _deadlineReached) {
       return Icons.timer_off_rounded;
@@ -814,7 +819,7 @@ class _ReservationCardState extends State<_ReservationCard> {
     if (_expiryDate == null ||
         _isExpired ||
         _isCompleted ||
-        _isSaleRegistered) {
+        _isPaymentConfirmed) {
       return;
     }
 
@@ -855,7 +860,7 @@ class _ReservationCardState extends State<_ReservationCard> {
     if (!_hasValidExpiry ||
         _isExpired ||
         _isCompleted ||
-        _isSaleRegistered) {
+        _isPaymentConfirmed) {
       return const SizedBox.shrink();
     }
 
@@ -1305,9 +1310,9 @@ class _ReservationCardState extends State<_ReservationCard> {
 
   Widget _buildProgressTracker() {
     final reservationCompleted =
-        _qrWasValidated || _isSaleRegistered || _isCompleted;
+        _qrWasValidated || _isPaymentConfirmed || _isCompleted;
 
-    final paymentCompleted = _isSaleRegistered || _isCompleted;
+    final paymentCompleted = _isPaymentConfirmed || _isCompleted;
     final pickupCompleted = _isCompleted;
 
     final reservationActive = !reservationCompleted;
@@ -1421,7 +1426,10 @@ class _ReservationCardState extends State<_ReservationCard> {
             if (!_isExpired) _buildGuidanceMessage(),
             if (!_isExpired) _buildProgressTracker(),
             if (_canShowQr) _buildQrSection(),
-            if (_qrWasValidated && !_isSaleRegistered && !_isCompleted)
+
+            if (_qrWasValidated &&
+                !_isPaymentConfirmed &&
+                !_isCompleted)
               _buildInformationMessage(
                 message: 'O código QR foi validado pela farmácia. '
                     'Aguarde a confirmação do pagamento pelo cliente '
@@ -1429,6 +1437,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                 color: AppColors.info,
                 icon: Icons.qr_code_scanner_rounded,
               ),
+
             if (_isAwaitingPayment &&
                 !_qrWasValidated &&
                 !_deadlineReached &&
@@ -1439,22 +1448,36 @@ class _ReservationCardState extends State<_ReservationCard> {
                 color: AppColors.warning,
                 icon: Icons.qr_code_scanner_rounded,
               ),
-            if (_isSaleRegistered && !_isCompleted)
+
+            if (_isPaymentConfirmed && !_isCompleted)
               _buildInformationMessage(
                 message: 'O pagamento foi confirmado pelo cliente '
                     'e pela farmácia. Aguarde a entrega física '
-                    'do medicamento.',
+                    'do medicamento. A venda só será concluída '
+                    'após o levantamento.',
                 color: AppColors.success,
                 icon: Icons.verified_rounded,
               ),
-            if (_isCompleted)
+
+            if (_isCompleted && _isSaleRegistered)
               _buildInformationMessage(
-                message: 'Obrigado pela preferência! A sua compra '
+                message: 'Obrigado pela preferência! O levantamento '
+                    'e o pagamento foram confirmados. A sua compra '
                     'foi concluída com sucesso. Obrigado por escolher '
                     'o FARCLIK. Volte sempre!',
                 color: AppColors.success,
                 icon: Icons.check_circle_rounded,
               ),
+
+            if (_isCompleted && !_isSaleRegistered)
+              _buildInformationMessage(
+                message: 'O levantamento foi registado. No entanto, '
+                    'a confirmação do pagamento pelas duas partes '
+                    'ainda não está completa.',
+                color: AppColors.warning,
+                icon: Icons.info_outline_rounded,
+              ),
+
             if (_isExpired)
               _buildInformationMessage(
                 message: 'Esta reserva expirou. O código QR já não '
@@ -1462,6 +1485,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                 color: AppColors.danger,
                 icon: Icons.timer_off_rounded,
               ),
+
             if (_deadlineReached && !_isExpired)
               _buildInformationMessage(
                 message: 'O prazo terminou. Aguarde a actualização '
@@ -1469,6 +1493,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                 color: AppColors.danger,
                 icon: Icons.timer_off_rounded,
               ),
+
             if (_canRate) ...[
               const SizedBox(height: 16),
               SizedBox(
@@ -1492,6 +1517,7 @@ class _ReservationCardState extends State<_ReservationCard> {
                 ),
               ),
             ],
+
             if (reservation.isReviewed)
               _buildInformationMessage(
                 message: 'Esta reserva já foi avaliada.',
