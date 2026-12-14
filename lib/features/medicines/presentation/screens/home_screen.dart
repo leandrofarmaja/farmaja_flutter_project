@@ -7,6 +7,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
+import '../../domain/medicine_model.dart';
 import '../providers/medicines_provider.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -222,7 +223,8 @@ class HomeScreen extends ConsumerWidget {
                             .animate()
                             .fadeIn(
                               delay: Duration(
-                                milliseconds: 50 * (index.clamp(0, 6)),
+                                milliseconds:
+                                    50 * index.clamp(0, 6).toInt(),
                               ),
                               duration: 350.ms,
                             )
@@ -244,9 +246,9 @@ class HomeScreen extends ConsumerWidget {
                   ),
                 ),
               ),
-              error: (error, stack) => SliverFillRemaining(
+              error: (_, __) => SliverFillRemaining(
                 hasScrollBody: false,
-                child: _buildErrorState(error),
+                child: _buildErrorState(),
               ),
             ),
           ],
@@ -565,7 +567,7 @@ class HomeScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildErrorState(Object error) {
+  Widget _buildErrorState() {
     return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -587,7 +589,7 @@ class HomeScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            '$error',
+            'Verifique a sua ligação à internet e tente novamente.',
             textAlign: TextAlign.center,
             style: _textStyle(
               size: 10,
@@ -601,7 +603,7 @@ class HomeScreen extends ConsumerWidget {
 }
 
 class _MedicineCard extends StatelessWidget {
-  final dynamic medicine;
+  final MedicineModel medicine;
   final bool available;
   final VoidCallback onTap;
 
