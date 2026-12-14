@@ -101,6 +101,7 @@ class ReservationsScreen extends ConsumerWidget {
               !_isCancelledReservation(reservation),
         'Levantadas' => _isCompletedReservation(reservation),
         'Expiradas' => _isExpiredReservation(reservation),
+        'Canceladas' => _isCancelledReservation(reservation),
         _ => true,
       };
 
@@ -122,6 +123,9 @@ class ReservationsScreen extends ConsumerWidget {
 
     final expiredCount =
         reservations.where(_isExpiredReservation).length;
+
+    final cancelledCount =
+        reservations.where(_isCancelledReservation).length;
 
     Widget buildError() {
       return Center(
@@ -201,6 +205,7 @@ class ReservationsScreen extends ConsumerWidget {
                     activeCount: activeCount,
                     completedCount: completedCount,
                     expiredCount: expiredCount,
+                    cancelledCount: cancelledCount,
                     onFilterChanged: (filter) {
                       ref
                           .read(reservationHistoryFilterProvider.notifier)
@@ -354,6 +359,7 @@ class _ReservationFilters extends StatefulWidget {
   final int activeCount;
   final int completedCount;
   final int expiredCount;
+  final int cancelledCount;
   final ValueChanged<String> onFilterChanged;
   final ValueChanged<String> onSearchChanged;
 
@@ -364,6 +370,7 @@ class _ReservationFilters extends StatefulWidget {
     required this.activeCount,
     required this.completedCount,
     required this.expiredCount,
+    required this.cancelledCount,
     required this.onFilterChanged,
     required this.onSearchChanged,
   });
@@ -410,6 +417,7 @@ class _ReservationFiltersState extends State<_ReservationFilters> {
       ('Em curso', widget.activeCount),
       ('Levantadas', widget.completedCount),
       ('Expiradas', widget.expiredCount),
+      ('Canceladas', widget.cancelledCount),
     ];
 
     return Padding(
@@ -692,6 +700,12 @@ class _ReservationCardState extends State<_ReservationCard> {
       _normalizedStatus == 'expirada' ||
       _normalizedStatus == 'expired';
 
+  bool get _isCancelled =>
+      _normalizedStatus == 'cancelada' ||
+      _normalizedStatus == 'cancelado' ||
+      _normalizedStatus == 'cancelled' ||
+      _normalizedStatus == 'canceled';
+
   bool get _isCompleted =>
       _normalizedStatus == 'levantada' ||
       _normalizedStatus == 'completed' ||
@@ -730,7 +744,10 @@ class _ReservationCardState extends State<_ReservationCard> {
   }
 
   bool get _deadlineReached {
-    if (_isPaymentConfirmed || _isCompleted || _isExpired) {
+    if (_isPaymentConfirmed ||
+        _isCompleted ||
+        _isExpired ||
+        _isCancelled) {
       return false;
     }
 
@@ -743,6 +760,7 @@ class _ReservationCardState extends State<_ReservationCard> {
   bool get _canShowQr =>
       reservation.pickupCode.isNotEmpty &&
       !_isExpired &&
+      !_isCancelled &&
       !_isCompleted &&
       !_isPaymentConfirmed &&
       !_qrWasValidated &&
@@ -752,6 +770,8 @@ class _ReservationCardState extends State<_ReservationCard> {
     if (_isCompleted || _isPaymentConfirmed) {
       return AppColors.success;
     }
+
+    if (_isCancelled) return AppColors.textSecondaryLight;
 
     if (_isExpired || _deadlineReached) {
       return AppColors.danger;
@@ -764,6 +784,7 @@ class _ReservationCardState extends State<_ReservationCard> {
 
   String get _statusText {
     if (_isCompleted) return 'Levantada';
+    if (_isCancelled) return 'Cancelada';
     if (_isPaymentConfirmed) return 'Pagamento confirmado';
     if (_isExpired) return 'Expirada';
     if (_deadlineReached) return 'Prazo terminado';
@@ -774,6 +795,7 @@ class _ReservationCardState extends State<_ReservationCard> {
 
   IconData get _statusIcon {
     if (_isCompleted) return Icons.check_circle_rounded;
+    if (_isCancelled) return Icons.cancel_rounded;
     if (_isPaymentConfirmed) return Icons.verified_rounded;
 
     if (_isExpired || _deadlineReached) {
@@ -818,6 +840,7 @@ class _ReservationCardState extends State<_ReservationCard> {
 
     if (_expiryDate == null ||
         _isExpired ||
+        _isCancelled ||
         _isCompleted ||
         _isPaymentConfirmed) {
       return;
@@ -859,6 +882,7 @@ class _ReservationCardState extends State<_ReservationCard> {
   Widget _buildCountdown() {
     if (!_hasValidExpiry ||
         _isExpired ||
+        _isCancelled ||
         _isCompleted ||
         _isPaymentConfirmed) {
       return const SizedBox.shrink();
@@ -1308,62 +1332,6 @@ class _ReservationCardState extends State<_ReservationCard> {
     );
   }
 
-  Widget _buildProgressTracker() {
-    final reservationCompleted =
-        _qrWasValidated || _isPaymentConfirmed || _isCompleted;
-
-    final paymentCompleted = _isPaymentConfirmed || _isCompleted;
-    final pickupCompleted = _isCompleted;
-
-    final reservationActive = !reservationCompleted;
-    final paymentActive = reservationCompleted && !paymentCompleted;
-    final pickupActive = paymentCompleted && !pickupCompleted;
-
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(top: 18),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 8,
-        vertical: 16,
-      ),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFAFCFA),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: AppColors.borderLight,
-        ),
-      ),
-      child: Row(
-        children: [
-          _buildProgressStep(
-            title: 'Reserva',
-            subtitle: reservationCompleted ? 'Validada' : 'Registada',
-            icon: Icons.receipt_long_rounded,
-            completed: reservationCompleted,
-            active: reservationActive,
-            isLast: false,
-          ),
-          _buildProgressStep(
-            title: 'Pagamento',
-            subtitle: paymentCompleted ? 'Confirmado' : 'Por confirmar',
-            icon: Icons.payments_outlined,
-            completed: paymentCompleted,
-            active: paymentActive,
-            isLast: false,
-          ),
-          _buildProgressStep(
-            title: 'Levantamento',
-            subtitle: pickupCompleted ? 'Concluído' : 'Por concluir',
-            icon: Icons.shopping_bag_outlined,
-            completed: pickupCompleted,
-            active: pickupActive,
-            isLast: true,
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -1423,13 +1391,14 @@ class _ReservationCardState extends State<_ReservationCard> {
             const SizedBox(height: 18),
             _buildMedicineDetails(),
             _buildCountdown(),
-            if (!_isExpired) _buildGuidanceMessage(),
-            if (!_isExpired) _buildProgressTracker(),
+            if (!_isExpired && !_isCancelled) _buildGuidanceMessage(),
+            if (!_isExpired && !_isCancelled) _buildProgressTracker(),
             if (_canShowQr) _buildQrSection(),
 
             if (_qrWasValidated &&
                 !_isPaymentConfirmed &&
-                !_isCompleted)
+                !_isCompleted &&
+                !_isCancelled)
               _buildInformationMessage(
                 message: 'O código QR foi validado pela farmácia. '
                     'Aguarde a confirmação do pagamento pelo cliente '
@@ -1441,7 +1410,8 @@ class _ReservationCardState extends State<_ReservationCard> {
             if (_isAwaitingPayment &&
                 !_qrWasValidated &&
                 !_deadlineReached &&
-                !_isExpired)
+                !_isExpired &&
+                !_isCancelled)
               _buildInformationMessage(
                 message: 'Apresente o código QR na farmácia. '
                     'A validação do código não confirma o pagamento.',
@@ -1476,6 +1446,14 @@ class _ReservationCardState extends State<_ReservationCard> {
                     'ainda não está completa.',
                 color: AppColors.warning,
                 icon: Icons.info_outline_rounded,
+              ),
+
+            if (_isCancelled)
+              _buildInformationMessage(
+                message: 'Esta reserva foi cancelada. O registo foi '
+                    'mantido no histórico e não representa uma venda concluída.',
+                color: AppColors.textSecondaryLight,
+                icon: Icons.cancel_outlined,
               ),
 
             if (_isExpired)
