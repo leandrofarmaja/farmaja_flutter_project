@@ -50,7 +50,7 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
     this._updateLoadState,
     this._notifyStatusChange,
   ) : super([]) {
-    if (_userId != null && _userId!.isNotEmpty) {
+    if (_userId != null && _userId.isNotEmpty) {
       unawaited(fetchReservations());
       _configureRealtimeSubscription();
     } else {
