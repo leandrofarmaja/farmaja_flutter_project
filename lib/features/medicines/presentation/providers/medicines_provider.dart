@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,7 +96,8 @@ class MedicineFilterNotifier extends StateNotifier<MedicineFilterState> {
 
 /// Mantém uma única subscrição Realtime para o catálogo de medicamentos.
 /// Qualquer inserção, alteração ou remoção actualiza a lista consultada.
-final medicinesRealtimeProvider = Provider<void>((ref) {
+final Provider<void> medicinesRealtimeProvider =
+    Provider<void>((ref) {
   final client = Supabase.instance.client;
 
   final channel = client
@@ -118,7 +118,7 @@ final medicinesRealtimeProvider = Provider<void>((ref) {
   });
 });
 
-final medicinesListProvider =
+final FutureProvider<List<MedicineModel>> medicinesListProvider =
     FutureProvider<List<MedicineModel>>((ref) async {
   ref.watch(medicinesRealtimeProvider);
 
