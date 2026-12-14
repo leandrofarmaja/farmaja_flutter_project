@@ -1246,6 +1246,88 @@ class _ReservationCardState extends State<_ReservationCard> {
     );
   }
 
+  Widget _buildProgressTracker() {
+    final qrValidated = _qrWasValidated;
+    final paymentConfirmed = _isPaymentConfirmed;
+    final saleRegistered = _isSaleRegistered;
+
+    final paymentIsActive = !paymentConfirmed &&
+        (qrValidated || _isCompleted);
+
+    final completionIsActive =
+        paymentConfirmed && !saleRegistered;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.fromLTRB(8, 16, 8, 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: AppColors.borderLight,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Text(
+              'PROGRESSO DA RESERVA',
+              style: GoogleFonts.plusJakartaSans(
+                color: AppColors.textSecondaryLight,
+                fontSize: 10,
+                letterSpacing: 1,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildProgressStep(
+                title: 'Reserva',
+                subtitle: 'Criada',
+                icon: Icons.receipt_long_rounded,
+                completed: true,
+                active: false,
+                isLast: false,
+              ),
+              _buildProgressStep(
+                title: 'Código QR',
+                subtitle: 'Validado',
+                icon: Icons.qr_code_scanner_rounded,
+                completed: qrValidated,
+                active: !qrValidated &&
+                    !paymentConfirmed &&
+                    !_isCompleted,
+                isLast: false,
+              ),
+              _buildProgressStep(
+                title: 'Pagamento',
+                subtitle: 'Confirmado',
+                icon: Icons.verified_rounded,
+                completed: paymentConfirmed,
+                active: paymentIsActive,
+                isLast: false,
+              ),
+              _buildProgressStep(
+                title: 'Compra',
+                subtitle: 'Concluída',
+                icon: Icons.check_circle_rounded,
+                completed: saleRegistered,
+                active: completionIsActive,
+                isLast: true,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildProgressStep({
     required String title,
     required String subtitle,
