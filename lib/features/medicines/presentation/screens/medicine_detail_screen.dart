@@ -229,7 +229,7 @@ class _MedicineDetailScreenState
             const Text(
               'Verifica a ligação à Internet e tenta novamente.',
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 color: AppColors.textSecondaryLight,
                 height: 1.4,
               ),
