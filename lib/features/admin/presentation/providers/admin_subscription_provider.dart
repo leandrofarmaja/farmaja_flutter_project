@@ -21,7 +21,6 @@ class PharmacySalesSummary {
     required this.confirmedValueKz,
   });
 
-  // Compatibilidade com o ecrã administrativo actual.
   int get confirmedSales => paidReservations;
 }
 
@@ -138,7 +137,6 @@ class AdminSubscriptionState {
   int get customersWithConfirmedPayment =>
       _indicatorInt('clientes_com_pagamento_confirmado');
 
-  // Pagamentos confirmados bilateralmente.
   int get confirmedPaymentsCount => totalConfirmedSales;
 
   double get confirmedPaymentsValue => totalConfirmedSalesValue;
@@ -291,11 +289,16 @@ class AdminSubscriptionNotifier
         row['farmacia_confirmou_pagamento_em'] != null;
   }
 
+  // Conta apenas reservas expiradas sem confirmação bilateral.
   Future<int> _getExpiredReservationsCount() async {
     final count = await _dbService.client
         .from('reservas')
         .count(CountOption.exact)
-        .eq('status', 'Expirada');
+        .eq('status', 'Expirada')
+        .or(
+          'cliente_confirmou_pagamento_em.is.null,'
+          'farmacia_confirmou_pagamento_em.is.null',
+        );
 
     return count;
   }
@@ -331,8 +334,6 @@ class AdminSubscriptionNotifier
         final status = row['status']?.toString();
 
         if (isPaid) {
-          // As duas confirmações comprovam o pagamento.
-          // Não dependemos do estado Levantada nem do QR.
           summary.paidReservations++;
           summary.confirmedValueKz += _parsePrice(row['preco_kwanza']);
         } else if (status == 'Expirada') {
@@ -488,7 +489,6 @@ class AdminSubscriptionNotifier
           continue;
         }
 
-        // A venda é datada pela confirmação mais recente.
         final confirmedAt = clientConfirmation.isAfter(pharmacyConfirmation)
             ? clientConfirmation
             : pharmacyConfirmation;
