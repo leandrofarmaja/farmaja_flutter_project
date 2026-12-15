@@ -1,3 +1,4 @@
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -7,14 +8,21 @@ import '../../../pharmacies/domain/pharmacy_payment_model.dart';
 
 class PharmacySalesSummary {
   final String pharmacyId;
-  final int confirmedSales;
+  final int paidReservations;
+  final int expiredReservations;
+  final int pendingReservations;
   final double confirmedValueKz;
 
   const PharmacySalesSummary({
     required this.pharmacyId,
-    required this.confirmedSales,
+    this.paidReservations = 0,
+    this.expiredReservations = 0,
+    this.pendingReservations = 0,
     required this.confirmedValueKz,
   });
+
+  // Compatibilidade com o ecrã administrativo actual.
+  int get confirmedSales => paidReservations;
 }
 
 class PopularMedicineSummary {
@@ -130,28 +138,37 @@ class AdminSubscriptionState {
   int get customersWithConfirmedPayment =>
       _indicatorInt('clientes_com_pagamento_confirmado');
 
-  int get confirmedPaymentsCount =>
-      _indicatorInt('reservas_com_pagamento_confirmado');
+  // Pagamentos confirmados bilateralmente.
+  int get confirmedPaymentsCount => totalConfirmedSales;
 
-  double get confirmedPaymentsValue =>
-      _indicatorDouble('valor_pagamentos_confirmados_kwanza');
+  double get confirmedPaymentsValue => totalConfirmedSalesValue;
 
   int get totalConfirmedSales => salesByPharmacy.values.fold(
         0,
-        (total, item) => total + item.confirmedSales,
+        (total, item) => total + item.paidReservations,
       );
 
-  double get totalConfirmedSalesValue =>
-      salesByPharmacy.values.fold(
+  double get totalConfirmedSalesValue => salesByPharmacy.values.fold(
         0.0,
         (total, item) => total + item.confirmedValueKz,
+      );
+
+  int get pendingReservationsCount => salesByPharmacy.values.fold(
+        0,
+        (total, item) => total + item.pendingReservations,
+      );
+
+  int get totalExpiredReservations =>
+      expiredReservationsCount ??
+      salesByPharmacy.values.fold(
+        0,
+        (total, item) => total + item.expiredReservations,
       );
 
   PharmacySalesSummary salesForPharmacy(String pharmacyId) {
     return salesByPharmacy[pharmacyId] ??
         PharmacySalesSummary(
           pharmacyId: pharmacyId,
-          confirmedSales: 0,
           confirmedValueKz: 0,
         );
   }
@@ -206,13 +223,22 @@ class AdminSubscriptionState {
 
     return int.tryParse(value?.toString() ?? '') ?? fallback;
   }
+}
 
-  double _indicatorDouble(String key) {
-    final value = indicators[key];
+class _PharmacySalesAccumulator {
+  int paidReservations = 0;
+  int expiredReservations = 0;
+  int pendingReservations = 0;
+  double confirmedValueKz = 0;
 
-    if (value is num) return value.toDouble();
-
-    return double.tryParse(value?.toString() ?? '') ?? 0.0;
+  PharmacySalesSummary toSummary(String pharmacyId) {
+    return PharmacySalesSummary(
+      pharmacyId: pharmacyId,
+      paidReservations: paidReservations,
+      expiredReservations: expiredReservations,
+      pendingReservations: pendingReservations,
+      confirmedValueKz: confirmedValueKz,
+    );
   }
 }
 
@@ -254,6 +280,17 @@ class AdminSubscriptionNotifier
     return DateTime.tryParse(text)?.toLocal();
   }
 
+  double _parsePrice(dynamic value) {
+    if (value is num) return value.toDouble();
+
+    return double.tryParse(value?.toString() ?? '') ?? 0.0;
+  }
+
+  bool _hasBilateralPayment(Map<String, dynamic> row) {
+    return row['cliente_confirmou_pagamento_em'] != null &&
+        row['farmacia_confirmou_pagamento_em'] != null;
+  }
+
   Future<int> _getExpiredReservationsCount() async {
     final count = await _dbService.client
         .from('reservas')
@@ -265,42 +302,44 @@ class AdminSubscriptionNotifier
 
   Future<Map<String, PharmacySalesSummary>>
       _getConfirmedSalesByPharmacy() async {
-    final groupedSales = <String, PharmacySalesSummary>{};
+    final grouped = <String, _PharmacySalesAccumulator>{};
 
     var offset = 0;
 
     while (true) {
       final rows = await _dbService.client
           .from('reservas')
-          .select('farmacia_id, preco_kwanza')
-          .eq('status', 'Levantada')
-          .not('cliente_confirmou_pagamento_em', 'is', null)
-          .not('farmacia_confirmou_pagamento_em', 'is', null)
-          .not('qr_validado_em', 'is', null)
+          .select(
+            'farmacia_id, status, preco_kwanza, '
+            'cliente_confirmou_pagamento_em, '
+            'farmacia_confirmou_pagamento_em',
+          )
           .order('criado_em', ascending: true)
           .range(offset, offset + _salesPageSize - 1);
 
       for (final row in rows) {
-        final pharmacyId = row['farmacia_id']?.toString();
+        final pharmacyId = row['farmacia_id']?.toString().trim() ?? '';
 
-        if (pharmacyId == null || pharmacyId.trim().isEmpty) {
-          continue;
-        }
+        if (pharmacyId.isEmpty) continue;
 
-        final priceValue = row['preco_kwanza'];
-
-        final price = priceValue is num
-            ? priceValue.toDouble()
-            : double.tryParse(priceValue?.toString() ?? '') ?? 0.0;
-
-        final previous = groupedSales[pharmacyId];
-
-        groupedSales[pharmacyId] = PharmacySalesSummary(
-          pharmacyId: pharmacyId,
-          confirmedSales: (previous?.confirmedSales ?? 0) + 1,
-          confirmedValueKz:
-              (previous?.confirmedValueKz ?? 0.0) + price,
+        final summary = grouped.putIfAbsent(
+          pharmacyId,
+          _PharmacySalesAccumulator.new,
         );
+
+        final isPaid = _hasBilateralPayment(row);
+        final status = row['status']?.toString();
+
+        if (isPaid) {
+          // As duas confirmações comprovam o pagamento.
+          // Não dependemos do estado Levantada nem do QR.
+          summary.paidReservations++;
+          summary.confirmedValueKz += _parsePrice(row['preco_kwanza']);
+        } else if (status == 'Expirada') {
+          summary.expiredReservations++;
+        } else if (status == 'Aguardando confirmação') {
+          summary.pendingReservations++;
+        }
       }
 
       if (rows.length < _salesPageSize) break;
@@ -308,7 +347,10 @@ class AdminSubscriptionNotifier
       offset += _salesPageSize;
     }
 
-    return groupedSales;
+    return {
+      for (final entry in grouped.entries)
+        entry.key: entry.value.toSummary(entry.key),
+    };
   }
 
   Future<List<PopularMedicineSummary>>
@@ -407,10 +449,9 @@ class AdminSubscriptionNotifier
       final rows = await _dbService.client
           .from('reservas')
           .select(
-            'status, criado_em, preco_kwanza, '
+            'criado_em, preco_kwanza, '
             'cliente_confirmou_pagamento_em, '
-            'farmacia_confirmou_pagamento_em, '
-            'qr_validado_em',
+            'farmacia_confirmou_pagamento_em',
           )
           .order('criado_em', ascending: true)
           .range(offset, offset + _salesPageSize - 1);
@@ -435,54 +476,40 @@ class AdminSubscriptionNotifier
           }
         }
 
-        final isCompleted = row['status'] == 'Levantada';
-        if (!isCompleted) continue;
+        if (!_hasBilateralPayment(row)) continue;
 
         final clientConfirmation =
             _parseDate(row['cliente_confirmou_pagamento_em']);
         final pharmacyConfirmation =
             _parseDate(row['farmacia_confirmou_pagamento_em']);
-        final qrValidation =
-            _parseDate(row['qr_validado_em']);
 
         if (clientConfirmation == null ||
-            pharmacyConfirmation == null ||
-            qrValidation == null) {
+            pharmacyConfirmation == null) {
           continue;
         }
 
-        // A venda só é contabilizada quando existem as três validações.
-        // A data considerada é a mais recente das três.
-        var completedAt = clientConfirmation;
+        // A venda é datada pela confirmação mais recente.
+        final confirmedAt = clientConfirmation.isAfter(pharmacyConfirmation)
+            ? clientConfirmation
+            : pharmacyConfirmation;
 
-        if (pharmacyConfirmation.isAfter(completedAt)) {
-          completedAt = pharmacyConfirmation;
+        final price = _parsePrice(row['preco_kwanza']);
+
+        if (confirmedAt.isAfter(now)) continue;
+
+        if (!confirmedAt.isBefore(todayStart)) {
+          dailySales++;
+          dailySalesValue += price;
         }
 
-        if (qrValidation.isAfter(completedAt)) {
-          completedAt = qrValidation;
+        if (!confirmedAt.isBefore(weekStart)) {
+          weeklySales++;
+          weeklySalesValue += price;
         }
 
-        final priceValue = row['preco_kwanza'];
-        final price = priceValue is num
-            ? priceValue.toDouble()
-            : double.tryParse(priceValue?.toString() ?? '') ?? 0.0;
-
-        if (!completedAt.isAfter(now)) {
-          if (!completedAt.isBefore(todayStart)) {
-            dailySales++;
-            dailySalesValue += price;
-          }
-
-          if (!completedAt.isBefore(weekStart)) {
-            weeklySales++;
-            weeklySalesValue += price;
-          }
-
-          if (!completedAt.isBefore(monthStart)) {
-            monthlySales++;
-            monthlySalesValue += price;
-          }
+        if (!confirmedAt.isBefore(monthStart)) {
+          monthlySales++;
+          monthlySalesValue += price;
         }
       }
 
@@ -590,7 +617,7 @@ class AdminSubscriptionNotifier
       );
     } catch (e) {
       salesError =
-          'Não foi possível carregar as vendas confirmadas por farmácia: $e';
+          'Não foi possível carregar os indicadores das reservas por farmácia: $e';
 
       state = state.copyWith(
         salesError: salesError,
