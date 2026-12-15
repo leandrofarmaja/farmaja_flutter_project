@@ -1,4 +1,3 @@
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -277,6 +276,7 @@ class AdminSubscriptionNotifier
           .eq('status', 'Levantada')
           .not('cliente_confirmou_pagamento_em', 'is', null)
           .not('farmacia_confirmou_pagamento_em', 'is', null)
+          .not('qr_validado_em', 'is', null)
           .order('criado_em', ascending: true)
           .range(offset, offset + _salesPageSize - 1);
 
@@ -409,7 +409,8 @@ class AdminSubscriptionNotifier
           .select(
             'status, criado_em, preco_kwanza, '
             'cliente_confirmou_pagamento_em, '
-            'farmacia_confirmou_pagamento_em',
+            'farmacia_confirmou_pagamento_em, '
+            'qr_validado_em',
           )
           .order('criado_em', ascending: true)
           .range(offset, offset + _salesPageSize - 1);
@@ -441,17 +442,26 @@ class AdminSubscriptionNotifier
             _parseDate(row['cliente_confirmou_pagamento_em']);
         final pharmacyConfirmation =
             _parseDate(row['farmacia_confirmou_pagamento_em']);
+        final qrValidation =
+            _parseDate(row['qr_validado_em']);
 
         if (clientConfirmation == null ||
-            pharmacyConfirmation == null) {
+            pharmacyConfirmation == null ||
+            qrValidation == null) {
           continue;
         }
 
-        // A venda só fica concluída quando chega a segunda confirmação.
-        final completedAt =
-            clientConfirmation.isAfter(pharmacyConfirmation)
-                ? clientConfirmation
-                : pharmacyConfirmation;
+        // A venda só é contabilizada quando existem as três validações.
+        // A data considerada é a mais recente das três.
+        var completedAt = clientConfirmation;
+
+        if (pharmacyConfirmation.isAfter(completedAt)) {
+          completedAt = pharmacyConfirmation;
+        }
+
+        if (qrValidation.isAfter(completedAt)) {
+          completedAt = qrValidation;
+        }
 
         final priceValue = row['preco_kwanza'];
         final price = priceValue is num
