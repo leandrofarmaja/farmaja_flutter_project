@@ -21,6 +21,33 @@ class HomeScreen extends ConsumerWidget {
   static const Color _muted = Color(0xFF687984);
   static const Color _surface = Color(0xFFF8FBF9);
 
+  // Divisão político-administrativa oficial de Angola.
+  // A presença de uma província na lista não depende
+  // da existência de farmácias registadas na FARCLIK.
+  static const List<String> _availableProvinces = [
+    'Cabinda',
+    'Zaire',
+    'Uíge',
+    'Bengo',
+    'Luanda',
+    'Icolo e Bengo',
+    'Cuanza-Norte',
+    'Cuanza-Sul',
+    'Malanje',
+    'Lunda-Norte',
+    'Lunda-Sul',
+    'Moxico',
+    'Moxico Leste',
+    'Bié',
+    'Huambo',
+    'Benguela',
+    'Namibe',
+    'Huíla',
+    'Cunene',
+    'Cubango',
+    'Cuando',
+  ];
+
   static const String _pharmacistImage =
       'assets/images/Esmy foto.jpg';
   static const String _pharmacyImage =
@@ -112,6 +139,17 @@ class HomeScreen extends ConsumerWidget {
 
                     const SizedBox(height: 13),
 
+                    _buildProvinceSelector(
+                      selectedProvince: filterState.selectedProvince,
+                      onChanged: (province) {
+                        ref
+                            .read(medicineFilterProvider.notifier)
+                            .setProvince(province);
+                      },
+                    ).animate().fadeIn(delay: 120.ms),
+
+                    const SizedBox(height: 13),
+
                     SearchBar(
                       hintText: 'Pesquisar medicamentos...',
                       hintStyle: WidgetStatePropertyAll(
@@ -200,7 +238,9 @@ class HomeScreen extends ConsumerWidget {
                 if (medicines.isEmpty) {
                   return SliverFillRemaining(
                     hasScrollBody: false,
-                    child: _buildEmptyState(),
+                    child: _buildEmptyState(
+                      province: filterState.selectedProvince,
+                    ),
                   );
                 }
 
@@ -253,6 +293,108 @@ class HomeScreen extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildProvinceSelector({
+    required String selectedProvince,
+    required ValueChanged<String> onChanged,
+  }) {
+    final validSelection =
+        _availableProvinces.contains(selectedProvince)
+            ? selectedProvince
+            : null;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 14,
+        vertical: 5,
+      ),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(
+          color: const Color(0xFFE1ECE4),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: _navy.withValues(alpha: 0.035),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 39,
+            height: 39,
+            decoration: BoxDecoration(
+              color: const Color(0xFFEAF5ED),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Iconsax.location,
+              color: _green,
+              size: 19,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Província',
+                  style: _textStyle(
+                    size: 10,
+                    weight: FontWeight.w700,
+                    color: _muted,
+                  ),
+                ),
+                DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: validSelection,
+                    isExpanded: true,
+                    isDense: true,
+                    hint: Text(
+                      'Seleccione a província',
+                      style: _textStyle(
+                        size: 12,
+                        weight: FontWeight.w700,
+                        color: _navy,
+                      ),
+                    ),
+                    icon: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: _green,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    items: _availableProvinces.map((province) {
+                      return DropdownMenuItem<String>(
+                        value: province,
+                        child: Text(
+                          province,
+                          style: _textStyle(
+                            size: 13,
+                            weight: FontWeight.w800,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (province) {
+                      if (province != null) {
+                        onChanged(province);
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -512,7 +654,15 @@ class HomeScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildEmptyState() {
+  Widget _buildEmptyState({
+    required String province,
+  }) {
+    final message = province.isEmpty
+        ? 'Seleccione uma província para consultar os medicamentos '
+            'disponíveis nas farmácias.'
+        : 'Ainda não existem medicamentos disponíveis para '
+            'a província de $province. Volte a consultar mais tarde.';
+
     return Padding(
       padding: const EdgeInsets.all(30),
       child: Column(
@@ -544,7 +694,9 @@ class HomeScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 18),
           Text(
-            'Nenhum medicamento encontrado',
+            province.isEmpty
+                ? 'Seleccione uma província'
+                : 'Catálogo ainda indisponível',
             textAlign: TextAlign.center,
             style: _textStyle(
               size: 15,
@@ -553,9 +705,7 @@ class HomeScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Ainda não existem medicamentos registados para esta '
-            'pesquisa. Volte a consultar quando as farmácias '
-            'começarem a publicar os seus catálogos.',
+            message,
             textAlign: TextAlign.center,
             style: _textStyle(
               size: 11,
