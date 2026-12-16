@@ -209,7 +209,9 @@ class SupabaseDatabaseService {
             'id, nome_medicamento, preco_kwanza, farmacia_id, '
             'disponivel, quantidade_stock, '
             'receita_obrigatoria, imagem_url, '
-            'farmacias(id, nome, endereco, telefone, aberta_agora, avaliacao)',
+            // ALTERAÇÃO: localização real da farmácia.
+            'farmacias(id, nome, endereco, telefone, aberta_agora, '
+            'avaliacao, provincia, municipio, latitude, longitude)',
           );
 
       if (pharmacyId != null) {
@@ -268,7 +270,9 @@ class SupabaseDatabaseService {
             'id, nome_medicamento, preco_kwanza, farmacia_id, '
             'disponivel, quantidade_stock, '
             'receita_obrigatoria, imagem_url, '
-            'farmacias(id, nome, endereco, telefone, aberta_agora, avaliacao)',
+            // ALTERAÇÃO: localização real da farmácia.
+            'farmacias(id, nome, endereco, telefone, aberta_agora, '
+            'avaliacao, provincia, municipio, latitude, longitude)',
           )
           .eq('id', id.trim())
           .maybeSingle();
@@ -305,6 +309,10 @@ class SupabaseDatabaseService {
 
     final rawImageUrl = row['imagem_url']?.toString().trim();
 
+    // ALTERAÇÃO: leitura e conversão das coordenadas reais.
+    final latitude = pharmacy['latitude'];
+    final longitude = pharmacy['longitude'];
+
     return MedicineModel(
       id: (row['id'] ?? '').toString(),
       pharmacyId: (row['farmacia_id'] ?? '').toString(),
@@ -314,8 +322,11 @@ class SupabaseDatabaseService {
       dosage: '',
       priceKz: price is num ? price.toDouble() : 0.0,
       pharmacyName: (pharmacy['nome'] ?? '').toString(),
-      province: '',
-      district: '',
+
+      // ALTERAÇÃO: província e município da farmácia.
+      province: (pharmacy['provincia'] ?? '').toString(),
+      district: (pharmacy['municipio'] ?? '').toString(),
+
       inStock: available,
       stockQuantity: stockQuantity,
       requiresPrescription: row['receita_obrigatoria'] == true,
@@ -323,8 +334,13 @@ class SupabaseDatabaseService {
       genericAlternative: null,
       description: '',
       dosageInstructions: '',
-      pharmacyLatitude: 0.0,
-      pharmacyLongitude: 0.0,
+
+      // ALTERAÇÃO: coordenadas verdadeiras, sem valores fictícios.
+      pharmacyLatitude:
+          latitude is num ? latitude.toDouble() : 0.0,
+      pharmacyLongitude:
+          longitude is num ? longitude.toDouble() : 0.0,
+
       imageUrl: rawImageUrl == null || rawImageUrl.isEmpty
           ? null
           : rawImageUrl,
