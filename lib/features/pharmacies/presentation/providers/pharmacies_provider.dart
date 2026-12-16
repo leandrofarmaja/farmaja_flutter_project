@@ -1,3 +1,6 @@
+
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -15,7 +18,7 @@ final pharmaciesSearchQueryProvider =
     StateProvider<String>((ref) => '');
 
 // Escuta alterações na tabela farmacias em tempo real.
-final AutoDisposeProvider<void> pharmaciesRealtimeProvider =
+final pharmaciesRealtimeProvider =
     Provider.autoDispose<void>((ref) {
   final client = Supabase.instance.client;
 
@@ -25,14 +28,15 @@ final AutoDisposeProvider<void> pharmaciesRealtimeProvider =
         event: PostgresChangeEvent.all,
         schema: 'public',
         table: 'farmacias',
-        callback: (payload) {
+        callback: (_) {
           ref.invalidate(pharmaciesListProvider);
         },
-      )
-      .subscribe();
+      );
+
+  channel.subscribe();
 
   ref.onDispose(() {
-    client.removeChannel(channel);
+    unawaited(client.removeChannel(channel));
   });
 });
 
