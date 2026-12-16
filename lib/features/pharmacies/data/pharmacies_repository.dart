@@ -17,6 +17,8 @@ class PharmaciesRepository {
     bool nearestFirst = false,
   }) async {
     // Obter os dados reais através do Supabase.
+    // O serviço mantém o tratamento explícito do filtro 24 horas
+    // enquanto essa funcionalidade não for suportada pela tabela.
     final pharmacies = await _dbService.getPharmacies(
       province: province,
       only24h: only24h,
@@ -26,8 +28,8 @@ class PharmaciesRepository {
     final normalizedMunicipality = _normalize(municipality);
     final normalizedNeighborhood = _normalize(neighborhood);
 
-    // Aplicar a pesquisa sem distinguir maiúsculas de minúsculas
-    // e ignorando acentos.
+    // Aplicar os filtros locais sem distinguir maiúsculas,
+    // minúsculas ou os acentos portugueses suportados.
     final filteredPharmacies = pharmacies.where((pharmacy) {
       final matchesQuery = normalizedQuery.isEmpty ||
           _normalize(pharmacy.name).contains(normalizedQuery) ||
@@ -36,36 +38,45 @@ class PharmaciesRepository {
 
       final matchesMunicipality =
           normalizedMunicipality.isEmpty ||
-          _normalize(pharmacy.district)
-              .contains(normalizedMunicipality);
+              _normalize(pharmacy.district)
+                  .contains(normalizedMunicipality);
 
       final matchesNeighborhood =
           normalizedNeighborhood.isEmpty ||
-          _normalize(pharmacy.neighborhood)
-              .contains(normalizedNeighborhood);
+              _normalize(pharmacy.neighborhood)
+                  .contains(normalizedNeighborhood);
 
       return matchesQuery &&
           matchesMunicipality &&
           matchesNeighborhood;
     }).toList();
 
-    // Ordenar pela distância apenas quando as coordenadas reais
-    // do utilizador forem fornecidas.
-    final hasUserCoordinates =
-        userLatitude != null &&
-        userLongitude != null &&
-        userLatitude != 0.0 &&
-        userLongitude != 0.0;
+    final latitude = userLatitude;
+    final longitude = userLongitude;
 
-    if (nearestFirst && hasUserCoordinates) {
+    // Só ordenar por proximidade quando as coordenadas do
+    // utilizador forem numéricas e geograficamente válidas.
+    final hasValidUserCoordinates =
+        latitude != null &&
+        longitude != null &&
+        latitude.isFinite &&
+        longitude.isFinite &&
+        latitude >= -90 &&
+        latitude <= 90 &&
+        longitude >= -180 &&
+        longitude <= 180 &&
+        (latitude != 0.0 || longitude != 0.0);
+
+    if (nearestFirst && hasValidUserCoordinates) {
       filteredPharmacies.sort((a, b) {
         final distanceA = a.calculateDistanceFrom(
-          userLatitude,
-          userLongitude,
+          latitude,
+          longitude,
         );
+
         final distanceB = b.calculateDistanceFrom(
-          userLatitude,
-          userLongitude,
+          latitude,
+          longitude,
         );
 
         return distanceA.compareTo(distanceB);
@@ -83,6 +94,7 @@ class PharmaciesRepository {
     return value
         .toLowerCase()
         .trim()
+        .replaceAll(RegExp(r'\s+'), ' ')
         .replaceAll(RegExp(r'[áàâãä]'), 'a')
         .replaceAll(RegExp(r'[éèêë]'), 'e')
         .replaceAll(RegExp(r'[íìîï]'), 'i')
@@ -90,4 +102,4 @@ class PharmaciesRepository {
         .replaceAll(RegExp(r'[úùûü]'), 'u')
         .replaceAll('ç', 'c');
   }
-} 
+}
