@@ -18,7 +18,7 @@ final pharmaciesSearchQueryProvider =
     StateProvider<String>((ref) => '');
 
 // Escuta alterações na tabela farmacias em tempo real.
-final pharmaciesRealtimeProvider =
+final AutoDisposeProvider<void> pharmaciesRealtimeProvider =
     Provider.autoDispose<void>((ref) {
   final client = Supabase.instance.client;
 
@@ -41,7 +41,7 @@ final pharmaciesRealtimeProvider =
 });
 
 // Lista de farmácias obtida através do Supabase.
-final pharmaciesListProvider =
+final FutureProvider<List<PharmacyModel>> pharmaciesListProvider =
     FutureProvider<List<PharmacyModel>>((ref) async {
   // Mantém activa a subscrição de alterações em tempo real.
   ref.watch(pharmaciesRealtimeProvider);
