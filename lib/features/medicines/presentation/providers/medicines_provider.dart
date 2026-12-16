@@ -1,6 +1,8 @@
+
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../data/medicines_repository.dart';
@@ -22,7 +24,7 @@ class MedicineFilterState {
 
   MedicineFilterState({
     this.query = '',
-    this.selectedProvince = 'Luanda',
+    this.selectedProvince = '',
     this.selectedDistrict = 'Todos os Municípios',
     this.onlyInStock = true,
     this.genericsOnly = false,
@@ -60,37 +62,81 @@ final medicineFilterProvider =
 });
 
 class MedicineFilterNotifier extends StateNotifier<MedicineFilterState> {
-  MedicineFilterNotifier() : super(MedicineFilterState());
+  static const String _provincePreferenceKey =
+      'farclik_selected_province';
+
+  MedicineFilterNotifier() : super(MedicineFilterState()) {
+    _loadSavedProvince();
+  }
+
+  Future<void> _loadSavedProvince() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final savedProvince =
+          preferences.getString(_provincePreferenceKey)?.trim();
+
+      if (!mounted) return;
+
+      if (savedProvince != null && savedProvince.isNotEmpty) {
+        state = state.copyWith(
+          selectedProvince: savedProvince,
+          selectedDistrict: 'Todos os Municípios',
+        );
+      }
+    } catch (_) {
+      // A falha na leitura local não deve impedir a utilização da aplicação.
+    }
+  }
+
+  Future<void> _saveProvince(String province) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(
+        _provincePreferenceKey,
+        province,
+      );
+    } catch (_) {
+      // A falha na gravação local não deve interromper a aplicação.
+    }
+  }
 
   void setQuery(String q) {
     state = state.copyWith(query: q);
   }
 
-  void setProvince(String p) {
+  void setProvince(String province) {
+    final selectedProvince = province.trim();
+
+    if (selectedProvince.isEmpty) return;
+
     state = state.copyWith(
-      selectedProvince: p,
+      selectedProvince: selectedProvince,
       selectedDistrict: 'Todos os Municípios',
     );
+
+    unawaited(_saveProvince(selectedProvince));
   }
 
-  void setDistrict(String d) {
-    state = state.copyWith(selectedDistrict: d);
+  void setDistrict(String district) {
+    state = state.copyWith(selectedDistrict: district);
   }
 
-  void toggleOnlyInStock(bool val) {
-    state = state.copyWith(onlyInStock: val);
+  void toggleOnlyInStock(bool value) {
+    state = state.copyWith(onlyInStock: value);
   }
 
-  void toggleGenericsOnly(bool val) {
-    state = state.copyWith(genericsOnly: val);
+  void toggleGenericsOnly(bool value) {
+    state = state.copyWith(genericsOnly: value);
   }
 
-  void toggleOnly24h(bool val) {
-    state = state.copyWith(only24h: val);
+  void toggleOnly24h(bool value) {
+    state = state.copyWith(only24h: value);
   }
 
   void resetFilters() {
-    state = MedicineFilterState();
+    state = MedicineFilterState(
+      selectedProvince: state.selectedProvince,
+    );
   }
 }
 
@@ -125,17 +171,18 @@ final FutureProvider<List<MedicineModel>> medicinesListProvider =
   final repository = ref.watch(medicinesRepositoryProvider);
   final filter = ref.watch(medicineFilterProvider);
 
-  // A base de dados actual ainda não suporta estes filtros.
-  // Não enviar valores fictícios ou filtros não implementados.
-  final list = await repository.getMedicines(
+  final selectedProvince = filter.selectedProvince.trim();
+
+  // Não apresentar medicamentos antes de existir uma província escolhida.
+  if (selectedProvince.isEmpty) {
+    return <MedicineModel>[];
+  }
+
+  return repository.getMedicines(
     query: filter.query.trim(),
-    province: null,
+    province: selectedProvince,
     onlyInStock: filter.onlyInStock,
     genericsOnly: false,
     only24h: false,
   );
-
-  // O município só pode ser filtrado quando houver dados reais
-  // de localização associados aos medicamentos/farmácias.
-  return list;
 });
