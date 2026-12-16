@@ -1,3 +1,6 @@
+
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -229,7 +232,7 @@ class PharmaciesScreen extends ConsumerWidget {
   }
 }
 
-class _SearchHeader extends StatelessWidget {
+class _SearchHeader extends StatefulWidget {
   final String searchQuery;
   final ValueChanged<String> onSearchChanged;
   final VoidCallback onClear;
@@ -239,6 +242,40 @@ class _SearchHeader extends StatelessWidget {
     required this.onSearchChanged,
     required this.onClear,
   });
+
+  @override
+  State<_SearchHeader> createState() => _SearchHeaderState();
+}
+
+class _SearchHeaderState extends State<_SearchHeader> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.searchQuery);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SearchHeader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.searchQuery != widget.searchQuery &&
+        _controller.text != widget.searchQuery) {
+      _controller.value = TextEditingValue(
+        text: widget.searchQuery,
+        selection: TextSelection.collapsed(
+          offset: widget.searchQuery.length,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -267,7 +304,8 @@ class _SearchHeader extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           TextField(
-            onChanged: onSearchChanged,
+            controller: _controller,
+            onChanged: widget.onSearchChanged,
             textInputAction: TextInputAction.search,
             style: GoogleFonts.plusJakartaSans(
               fontSize: 13,
@@ -285,11 +323,11 @@ class _SearchHeader extends StatelessWidget {
                 color: Color(0xFF16A34A),
                 size: 20,
               ),
-              suffixIcon: searchQuery.isEmpty
+              suffixIcon: widget.searchQuery.isEmpty
                   ? null
                   : IconButton(
                       tooltip: 'Limpar pesquisa',
-                      onPressed: onClear,
+                      onPressed: widget.onClear,
                       icon: const Icon(
                         Icons.close_rounded,
                         color: Color(0xFF64748B),
