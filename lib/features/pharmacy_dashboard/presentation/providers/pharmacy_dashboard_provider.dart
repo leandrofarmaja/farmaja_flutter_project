@@ -71,13 +71,14 @@ class PharmacyDashboardState {
 
   int get daysUntilPaymentDue => pharmacyDetails?.daysUntilPaymentDue ?? 0;
 
-  /// Uma venda só é concluída quando:
-  /// - A reserva está no estado Levantada.
+  /// Uma venda é considerada paga quando existem as duas confirmações:
   /// - O cliente confirmou o pagamento.
-  /// - A farmácia confirmou o pagamento.
+  /// - A farmácia confirmou a recepção do pagamento.
+  ///
+  /// O estado operacional (Pago ou Levantada) não altera esta contagem.
+  /// Assim, a passagem de Pago para Levantada não duplica a venda.
   bool _isCompleted(ReservationModel reservation) {
-    return reservation.status.trim().toLowerCase() == 'levantada' &&
-        reservation.clienteConfirmouPagamentoEm != null &&
+    return reservation.clienteConfirmouPagamentoEm != null &&
         reservation.farmaciaConfirmouPagamentoEm != null;
   }
 
