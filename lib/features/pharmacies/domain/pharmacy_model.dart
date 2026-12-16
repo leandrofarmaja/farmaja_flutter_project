@@ -1,3 +1,4 @@
+
 import 'dart:math';
 
 class PharmacyModel {
@@ -81,8 +82,8 @@ class PharmacyModel {
   }
 
   double calculateDistanceFrom(double userLat, double userLng) {
-    if ((latitude == 0.0 && longitude == 0.0) ||
-        (userLat == 0.0 && userLng == 0.0)) {
+    if (!_hasValidCoordinates(latitude, longitude) ||
+        !_hasValidCoordinates(userLat, userLng)) {
       return double.infinity;
     }
 
@@ -98,16 +99,44 @@ class PharmacyModel {
     return 12742 * asin(sqrt(a.clamp(0.0, 1.0)));
   }
 
+  static bool _hasValidCoordinates(double lat, double lng) {
+    return lat.isFinite &&
+        lng.isFinite &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180 &&
+        !(lat == 0.0 && lng == 0.0);
+  }
+
   factory PharmacyModel.fromJson(Map<String, dynamic> json) {
     double toDouble(dynamic value) {
       if (value is num) return value.toDouble();
+
       return double.tryParse(value?.toString() ?? '') ?? 0.0;
+    }
+
+    bool toBool(dynamic value) {
+      if (value is bool) return value;
+      if (value is num) return value != 0;
+
+      if (value is String) {
+        return value.toLowerCase().trim() == 'true';
+      }
+
+      return false;
     }
 
     DateTime? parseDate(dynamic value) {
       if (value == null) return null;
+
       return DateTime.tryParse(value.toString());
     }
+
+    final isOpen = toBool(json['aberta_agora']);
+
+    final openingHoursValue =
+        json['opening_hours'] ?? json['openingHours'];
 
     return PharmacyModel(
       id: (json['id'] ?? '').toString(),
@@ -122,18 +151,18 @@ class PharmacyModel {
           (json['bairro'] ?? json['neighborhood'] ?? '').toString(),
       address: (json['endereco'] ?? json['address'] ?? '').toString(),
       phone: (json['telefone'] ?? json['phone'] ?? '').toString(),
-      openingHours: (json['opening_hours'] ??
-              json['openingHours'] ??
-              (json['aberta_agora'] == true
+      openingHours: openingHoursValue?.toString() ??
+          (json['aberta_agora'] == null
+              ? ''
+              : isOpen
                   ? 'Aberta'
-                  : json['aberta_agora'] == false
-                      ? 'Fechada'
-                      : ''))
-          .toString(),
-      isOpen24h:
-          json['is_open_24h'] == true || json['isOpen24h'] == true,
-      hasDelivery:
-          json['has_delivery'] == true || json['hasDelivery'] == true,
+                  : 'Fechada'),
+      isOpen24h: toBool(
+        json['is_open_24h'] ?? json['isOpen24h'],
+      ),
+      hasDelivery: toBool(
+        json['has_delivery'] ?? json['hasDelivery'],
+      ),
       rating: toDouble(json['avaliacao'] ?? json['rating']),
       logoUrl: (json['foto_url'] ??
               json['logo_url'] ??
