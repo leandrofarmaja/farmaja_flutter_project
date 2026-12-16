@@ -1,4 +1,3 @@
-
 import 'dart:async';
 import 'dart:ui' show FontFeature;
 
@@ -270,6 +269,50 @@ class ReservationsScreen extends ConsumerWidget {
               reservation: reservation,
               onRating: () {
                 _showRatingDialog(context, ref, reservation);
+              },
+              onConfirmPayment: () async {
+                try {
+                  await ref
+                      .read(reservationsProvider.notifier)
+                      .confirmarPagamentoComoCliente(
+                        reservationId: reservation.id,
+                      );
+
+                  if (!context.mounted) return;
+
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      const SnackBar(
+                        behavior: SnackBarBehavior.floating,
+                        backgroundColor: AppColors.success,
+                        content: Text(
+                          'A tua confirmação de pagamento foi registada.',
+                        ),
+                      ),
+                    );
+                } catch (e) {
+                  if (!context.mounted) return;
+
+                  final errorMessage = e
+                      .toString()
+                      .replaceFirst('Exception: ', '');
+
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        behavior: SnackBarBehavior.floating,
+                        backgroundColor: AppColors.danger,
+                        content: Text(
+                          'Não foi possível confirmar o pagamento: '
+                          '$errorMessage',
+                        ),
+                      ),
+                    );
+
+                  rethrow;
+                }
               },
             )
                 .animate(delay: (reservationIndex * 70).ms)
@@ -669,11 +712,13 @@ class _EmptyReservations extends StatelessWidget {
 class _ReservationCard extends StatefulWidget {
   final ReservationModel reservation;
   final VoidCallback onRating;
+  final Future<void> Function() onConfirmPayment;
 
   const _ReservationCard({
     super.key,
     required this.reservation,
     required this.onRating,
+    required this.onConfirmPayment,
   });
 
   @override
@@ -683,6 +728,7 @@ class _ReservationCard extends StatefulWidget {
 class _ReservationCardState extends State<_ReservationCard> {
   Timer? _timer;
   DateTime _now = DateTime.now();
+  bool _isConfirmingPayment = false;
 
   ReservationModel get reservation => widget.reservation;
 
@@ -718,15 +764,20 @@ class _ReservationCardState extends State<_ReservationCard> {
       reservation.clienteConfirmouPagamentoEm != null &&
       reservation.farmaciaConfirmouPagamentoEm != null;
 
-  // Pagamento confirmado pelas duas partes, independentemente
-  // de o levantamento físico já ter sido concluído.
   bool get _isPaymentConfirmed =>
       _isPaid && _bothPaymentsConfirmed;
 
-  // Uma venda só é registada quando existe levantamento concluído
-  // e confirmação de pagamento pelo cliente e pela farmácia.
   bool get _isSaleRegistered =>
       _isCompleted && _bothPaymentsConfirmed;
+
+  bool get _canConfirmPayment =>
+      _qrWasValidated &&
+      reservation.clienteConfirmouPagamentoEm == null &&
+      !_isExpired &&
+      !_isCancelled &&
+      !_isCompleted &&
+      !_isPaymentConfirmed &&
+      !_deadlineReached;
 
   bool get _canRate => _isCompleted && !reservation.isReviewed;
 
@@ -861,6 +912,58 @@ class _ReservationCardState extends State<_ReservationCard> {
         }
       },
     );
+  }
+
+  Future<void> _confirmPaymentAsClient() async {
+    if (_isConfirmingPayment || !_canConfirmPayment) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          icon: const Icon(
+            Icons.verified_user_rounded,
+            color: AppColors.primary,
+            size: 38,
+          ),
+          title: const Text('Confirmar pagamento'),
+          content: const Text(
+            'Confirma apenas se já efectuou o pagamento presencial '
+            'na farmácia. Esta confirmação será associada à sua reserva.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop(false);
+              },
+              child: const Text('Ainda não paguei'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop(true);
+              },
+              child: const Text('Já paguei'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _isConfirmingPayment = true;
+    });
+
+    try {
+      await widget.onConfirmPayment();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isConfirmingPayment = false;
+        });
+      }
+    }
   }
 
   @override
@@ -1174,6 +1277,97 @@ class _ReservationCardState extends State<_ReservationCard> {
     );
   }
 
+  Widget _buildClientPaymentConfirmation() {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: AppColors.primary.withValues(alpha: 0.18),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.payments_outlined,
+                color: AppColors.primary,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Já efectuou o pagamento?',
+                      style: GoogleFonts.plusJakartaSans(
+                        color: AppColors.textPrimaryLight,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      'Depois de pagar presencialmente na farmácia, '
+                      'confirme aqui a sua compra. A farmácia também '
+                      'terá de confirmar o recebimento.',
+                      style: GoogleFonts.plusJakartaSans(
+                        color: AppColors.textSecondaryLight,
+                        fontSize: 12,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: _isConfirmingPayment
+                  ? null
+                  : _confirmPaymentAsClient,
+              icon: _isConfirmingPayment
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.check_circle_outline_rounded),
+              label: Text(
+                _isConfirmingPayment
+                    ? 'A confirmar pagamento...'
+                    : 'Confirmar que já paguei',
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                disabledBackgroundColor:
+                    AppColors.primary.withValues(alpha: 0.55),
+                padding: const EdgeInsets.symmetric(vertical: 15),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildInformationMessage({
     required String message,
     required Color color,
@@ -1480,14 +1674,17 @@ class _ReservationCardState extends State<_ReservationCard> {
             if (_qrWasValidated &&
                 !_isPaymentConfirmed &&
                 !_isCompleted &&
-                !_isCancelled)
-              _buildInformationMessage(
-                message: 'O código QR foi validado pela farmácia. '
-                    'Aguarde a confirmação do pagamento pelo cliente '
-                    'e pela farmácia.',
-                color: AppColors.info,
-                icon: Icons.qr_code_scanner_rounded,
-              ),
+                !_isCancelled) ...[
+              if (_canConfirmPayment) _buildClientPaymentConfirmation(),
+
+              if (reservation.clienteConfirmouPagamentoEm != null)
+                _buildInformationMessage(
+                  message: 'A sua confirmação de pagamento foi registada. '
+                      'Aguarde agora a confirmação da farmácia.',
+                  color: AppColors.info,
+                  icon: Icons.hourglass_top_rounded,
+                ),
+            ],
 
             if (_isAwaitingPayment &&
                 !_qrWasValidated &&
