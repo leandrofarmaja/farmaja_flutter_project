@@ -1,3 +1,4 @@
+
 import '../../../core/services/supabase_database_service.dart';
 import '../domain/medicine_model.dart';
 
@@ -13,14 +14,29 @@ class MedicinesRepository {
     bool? only24h,
   }) async {
     try {
-      return await _databaseService.getMedicines(
+      final medicines = await _databaseService.getMedicines(
         query: query,
-        province: province,
+        province: null,
         onlyInStock: onlyInStock,
         genericsOnly: genericsOnly,
       );
+
+      final selectedProvince = province?.trim().toLowerCase();
+
+      if (selectedProvince == null || selectedProvince.isEmpty) {
+        return medicines;
+      }
+
+      return medicines.where((medicine) {
+        final pharmacyProvince =
+            medicine.province.trim().toLowerCase();
+
+        return pharmacyProvince == selectedProvince;
+      }).toList();
     } catch (e) {
-      throw Exception('Não foi possível carregar os medicamentos: $e');
+      throw Exception(
+        'Não foi possível carregar os medicamentos: $e',
+      );
     }
   }
 
@@ -28,7 +44,9 @@ class MedicinesRepository {
     try {
       return await _databaseService.getMedicineById(id);
     } catch (e) {
-      throw Exception('Não foi possível consultar o medicamento: $e');
+      throw Exception(
+        'Não foi possível consultar o medicamento: $e',
+      );
     }
   }
 }
