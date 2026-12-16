@@ -641,25 +641,25 @@ class _AdminSubscriptionsScreenState
                 Colors.deepPurple,
               ),
               _buildOverviewCard(
-                'Reservas expiradas',
-                state.expiredReservationsCount ?? 0,
-                Icons.event_busy_outlined,
-                Colors.red,
-              ),
-              _buildOverviewCard(
-                'Pagamentos confirmados',
+                'Reservas pagas',
                 state.confirmedPaymentsCount,
                 Icons.verified_outlined,
                 Colors.teal,
               ),
               _buildOverviewCard(
-                'Clientes com pagamento',
-                state.customersWithConfirmedPayment,
-                Icons.person_pin_circle_outlined,
-                Colors.indigo,
+                'Reservas pendentes',
+                state.pendingReservationsCount,
+                Icons.hourglass_top_rounded,
+                Colors.deepOrange,
               ),
               _buildOverviewCard(
-                'Valor recebido',
+                'Reservas expiradas',
+                state.totalExpiredReservations,
+                Icons.event_busy_outlined,
+                Colors.red,
+              ),
+              _buildOverviewCard(
+                'Volume de vendas confirmado',
                 state.confirmedPaymentsValue,
                 Icons.payments_outlined,
                 Colors.orange.shade800,
@@ -993,10 +993,7 @@ class _AdminSubscriptionsScreenState
     AdminSubscriptionState state,
     PharmacyModel pharm,
   ) {
-    final sales = state.salesByPharmacy[pharm.id];
-
-    final confirmedSales = sales?.confirmedSales ?? 0;
-    final confirmedValue = sales?.confirmedValueKz ?? 0;
+    final sales = state.salesForPharmacy(pharm.id);
 
     return Container(
       margin: const EdgeInsets.only(top: 10),
@@ -1008,53 +1005,92 @@ class _AdminSubscriptionsScreenState
           color: const Color(0xFF16A34A).withValues(alpha: 0.20),
         ),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: const Color(0xFF16A34A).withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(
-              Icons.trending_up_rounded,
-              color: Color(0xFF15803D),
-              size: 21,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Vendas confirmadas pelo FARCLIK',
+          const Row(
+            children: [
+              Icon(
+                Icons.trending_up_rounded,
+                color: Color(0xFF15803D),
+                size: 19,
+              ),
+              SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  'Desempenho comercial no FARCLIK',
                   style: TextStyle(
                     fontSize: 11,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
                     color: Color(0xFF166534),
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '$confirmedSales ${confirmedSales == 1 ? 'venda' : 'vendas'} '
-                  '• ${_formatKz(confirmedValue)}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF15803D),
-                  ),
-                ),
-              ],
+              ),
+              Icon(
+                Icons.verified_rounded,
+                color: Color(0xFF16A34A),
+                size: 18,
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Text(
+            '${sales.confirmedSales} '
+            '${sales.confirmedSales == 1 ? 'venda paga' : 'vendas pagas'}'
+            ' • ${_formatKz(sales.confirmedValueKz)}',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF15803D),
             ),
           ),
-          const Icon(
-            Icons.verified_rounded,
-            color: Color(0xFF16A34A),
-            size: 20,
+          const SizedBox(height: 9),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              _buildSalesMetric(
+                'Pagas',
+                sales.paidReservations,
+                const Color(0xFF15803D),
+              ),
+              _buildSalesMetric(
+                'Pendentes',
+                sales.pendingReservations,
+                Colors.deepOrange,
+              ),
+              _buildSalesMetric(
+                'Expiradas',
+                sales.expiredReservations,
+                Colors.red,
+              ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSalesMetric(String label, int value, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 9,
+        vertical: 5,
+      ),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: color.withValues(alpha: 0.20),
+        ),
+      ),
+      child: Text(
+        '$label: $value',
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
       ),
     );
   }
