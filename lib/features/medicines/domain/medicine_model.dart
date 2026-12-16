@@ -1,3 +1,4 @@
+
 import 'dart:math';
 
 class MedicineModel {
@@ -40,12 +41,17 @@ class MedicineModel {
     this.genericAlternative,
     required this.description,
     required this.dosageInstructions,
-    this.pharmacyLatitude = -8.8383,
-    this.pharmacyLongitude = 13.2344,
+    this.pharmacyLatitude = 0.0,
+    this.pharmacyLongitude = 0.0,
     this.imageUrl,
   });
 
   double calculateDistanceFrom(double userLat, double userLng) {
+    if (!_hasValidCoordinates(pharmacyLatitude, pharmacyLongitude) ||
+        !_hasValidCoordinates(userLat, userLng)) {
+      return double.infinity;
+    }
+
     const p = 0.017453292519943295;
 
     final a = 0.5 -
@@ -54,7 +60,19 @@ class MedicineModel {
             cos(pharmacyLatitude * p) *
             (1 - cos((pharmacyLongitude - userLng) * p)) / 2;
 
-    return 12742 * asin(sqrt(a));
+    final safeA = a.clamp(0.0, 1.0);
+
+    return 12742 * asin(sqrt(safeA));
+  }
+
+  static bool _hasValidCoordinates(double latitude, double longitude) {
+    return latitude.isFinite &&
+        longitude.isFinite &&
+        latitude >= -90 &&
+        latitude <= 90 &&
+        longitude >= -180 &&
+        longitude <= 180 &&
+        !(latitude == 0.0 && longitude == 0.0);
   }
 
   factory MedicineModel.fromJson(Map<String, dynamic> json) {
@@ -79,11 +97,11 @@ class MedicineModel {
           json['pharmacy_name']?.toString() ??
           json['pharmacyName']?.toString() ??
           'Farmácia Local',
-      province: json['province']?.toString() ?? 'Luanda',
+      province: json['province']?.toString() ?? '',
       district:
           json['municipality']?.toString() ??
           json['district']?.toString() ??
-          'Talatona',
+          '',
       inStock: _toBool(
         json['in_stock'] ??
             json['inStock'] ??
@@ -114,11 +132,9 @@ class MedicineModel {
           'Seguir a recomendação do médico.',
       pharmacyLatitude: _toDouble(
         json['pharmacy_latitude'] ?? json['latitude'],
-        fallback: -8.8383,
       ),
       pharmacyLongitude: _toDouble(
         json['pharmacy_longitude'] ?? json['longitude'],
-        fallback: 13.2344,
       ),
       imageUrl: _readImageUrl(json),
     );
