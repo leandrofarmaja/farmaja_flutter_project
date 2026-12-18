@@ -12,6 +12,11 @@ class ReservationModel {
   final String status;
   final bool prescriptionUploaded;
   final bool isReviewed;
+
+  /// Indica se foi possível consultar o estado da avaliação.
+  /// false significa desconhecido, não significa que não foi avaliada.
+  final bool reviewStatusKnown;
+
   final double? reviewRating;
 
   // Confirmação bilateral do pagamento.
@@ -39,6 +44,7 @@ class ReservationModel {
     required this.status,
     required this.prescriptionUploaded,
     this.isReviewed = false,
+    this.reviewStatusKnown = true,
     this.reviewRating,
     this.metodoPagamento,
     this.clienteConfirmouPagamentoEm,
@@ -98,6 +104,11 @@ class ReservationModel {
       isReviewed: _boolValue(
         json['is_reviewed'] ?? json['isReviewed'],
       ),
+      reviewStatusKnown: _boolValue(
+        json['review_status_known'] ??
+            json['reviewStatusKnown'] ??
+            true,
+      ),
       reviewRating: _nullableDouble(
         json['review_rating'] ?? json['reviewRating'],
       ),
@@ -128,6 +139,7 @@ class ReservationModel {
   ReservationModel copyWith({
     String? status,
     bool? isReviewed,
+    bool? reviewStatusKnown,
     double? reviewRating,
     String? medicineImageUrl,
     String? metodoPagamento,
@@ -160,6 +172,8 @@ class ReservationModel {
       status: status ?? this.status,
       prescriptionUploaded: prescriptionUploaded,
       isReviewed: isReviewed ?? this.isReviewed,
+      reviewStatusKnown:
+          reviewStatusKnown ?? this.reviewStatusKnown,
       reviewRating: limparReviewRating
           ? null
           : reviewRating ?? this.reviewRating,
