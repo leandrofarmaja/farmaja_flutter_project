@@ -1,4 +1,4 @@
-
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'supabase_database_service.dart';
@@ -38,14 +38,21 @@ class PharmacyNotificationService {
       Object? error,
     ])? onStatus,
   }) {
-    if (pharmacyId.trim().isEmpty) {
+    final normalizedPharmacyId = pharmacyId.trim();
+
+    if (normalizedPharmacyId.isEmpty) {
       throw ArgumentError(
         'O identificador da farmácia é obrigatório.',
       );
     }
 
+    debugPrint(
+      '[FARCLIK REALTIME] A preparar subscrição. '
+      'Farmácia: $normalizedPharmacyId',
+    );
+
     final channel = _client
-        .channel('farmacia-notificacoes-${pharmacyId.trim()}')
+        .channel('farmacia-notificacoes-$normalizedPharmacyId')
         .onPostgresChanges(
           event: PostgresChangeEvent.insert,
           schema: 'public',
@@ -53,12 +60,42 @@ class PharmacyNotificationService {
           filter: PostgresChangeFilter(
             type: PostgresChangeFilterType.eq,
             column: 'farmacia_id',
-            value: pharmacyId.trim(),
+            value: normalizedPharmacyId,
           ),
-          callback: onInsert,
+          callback: (PostgresChangePayload payload) {
+            debugPrint(
+              '[FARCLIK REALTIME] Nova notificação recebida. '
+              'Farmácia: $normalizedPharmacyId. '
+              'ID: ${payload.newRecord['id']}.',
+            );
+
+            try {
+              onInsert(payload);
+            } catch (error, stackTrace) {
+              debugPrint(
+                '[FARCLIK REALTIME] Erro ao processar notificação: $error',
+              );
+              debugPrintStack(stackTrace: stackTrace);
+            }
+          },
         );
 
-    channel.subscribe(onStatus);
+    channel.subscribe((
+      RealtimeSubscribeStatus status, [
+      Object? error,
+    ]) {
+      debugPrint(
+        '[FARCLIK REALTIME] Estado da subscrição: $status.',
+      );
+
+      if (error != null) {
+        debugPrint(
+          '[FARCLIK REALTIME] Erro da subscrição: $error',
+        );
+      }
+
+      onStatus?.call(status, error);
+    });
 
     return channel;
   }
