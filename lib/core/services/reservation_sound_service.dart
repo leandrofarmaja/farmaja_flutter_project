@@ -9,8 +9,6 @@ class ReservationSoundService {
   static const String _enabledKey =
       'farclik_reservation_sound_enabled';
 
-  // AssetSource acrescenta automaticamente o prefixo "assets/".
-  // O caminho corresponde a assets/sounds/ no projecto.
   static const String _soundAsset =
       'sounds/leandrolilas - FARCLIK SON - 1796404618689 2026-12-04 18_16.m4a';
 
@@ -20,6 +18,8 @@ class ReservationSoundService {
   static final AudioPlayer _player = AudioPlayer();
 
   static DateTime? _lastPlayedAt;
+
+  static bool _audioConfigured = false;
 
   Future<bool> isEnabled() async {
     final preferences = await SharedPreferences.getInstance();
@@ -34,6 +34,30 @@ class ReservationSoundService {
     if (!enabled && _player.state == PlayerState.playing) {
       await _player.stop();
     }
+
+    debugPrint(
+      '[FARCLIK SOM] Estado: ${enabled ? "activado" : "desactivado"}.',
+    );
+  }
+
+  Future<void> _configureAudio() async {
+    if (_audioConfigured) return;
+
+    await _player.setAudioContext(
+      AudioContext(
+        android: AudioContextAndroid(
+          usageType: AndroidAudioUsageType.notification,
+          contentType: AndroidContentType.sonification,
+        ),
+      ),
+    );
+
+    await _player.setReleaseMode(ReleaseMode.stop);
+    await _player.setVolume(1.0);
+
+    _audioConfigured = true;
+
+    debugPrint('[FARCLIK SOM] Contexto de áudio configurado.');
   }
 
   Future<void> playNewReservation() async {
@@ -44,7 +68,7 @@ class ReservationSoundService {
       }
 
       if (_player.state == PlayerState.playing) {
-        debugPrint('[FARCLIK SOM] Já existe um som em reprodução.');
+        debugPrint('[FARCLIK SOM] Já existe áudio em reprodução.');
         return;
       }
 
@@ -52,22 +76,24 @@ class ReservationSoundService {
 
       if (_lastPlayedAt != null &&
           now.difference(_lastPlayedAt!) < _groupInterval) {
-        debugPrint('[FARCLIK SOM] Reprodução agrupada nos últimos 10 segundos.');
+        debugPrint('[FARCLIK SOM] Alerta agrupado nos últimos 10 segundos.');
         return;
       }
 
-      await _player.setVolume(1.0);
+      await _configureAudio();
+
+      debugPrint('[FARCLIK SOM] A iniciar reprodução do alerta.');
 
       await _player.play(
         AssetSource(_soundAsset),
         volume: 1.0,
       );
 
-      _lastPlayedAt = now;
+      _lastPlayedAt = DateTime.now();
 
-      debugPrint('[FARCLIK SOM] Reprodução iniciada com sucesso.');
+      debugPrint('[FARCLIK SOM] Comando de reprodução enviado.');
     } catch (error, stackTrace) {
-      debugPrint('[FARCLIK SOM] ERRO: $error');
+      debugPrint('[FARCLIK SOM] FALHA: $error');
       debugPrintStack(stackTrace: stackTrace);
     }
   }
