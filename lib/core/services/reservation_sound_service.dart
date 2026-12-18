@@ -18,7 +18,6 @@ class ReservationSoundService {
   static final AudioPlayer _player = AudioPlayer();
 
   static DateTime? _lastPlayedAt;
-
   static bool _audioConfigured = false;
 
   Future<bool> isEnabled() async {
@@ -46,8 +45,9 @@ class ReservationSoundService {
     await _player.setAudioContext(
       AudioContext(
         android: AudioContextAndroid(
-          usageType: AndroidAudioUsageType.notification,
+          usageType: AndroidUsageType.notification,
           contentType: AndroidContentType.sonification,
+          audioFocus: AndroidAudioFocus.gainTransient,
         ),
       ),
     );
@@ -76,7 +76,9 @@ class ReservationSoundService {
 
       if (_lastPlayedAt != null &&
           now.difference(_lastPlayedAt!) < _groupInterval) {
-        debugPrint('[FARCLIK SOM] Alerta agrupado nos últimos 10 segundos.');
+        debugPrint(
+          '[FARCLIK SOM] Alerta agrupado nos últimos 10 segundos.',
+        );
         return;
       }
 
