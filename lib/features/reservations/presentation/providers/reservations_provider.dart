@@ -47,9 +47,22 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   ReservationsNotifier(
     this._dbService,
     this._userId,
+    this._authInitialized,
     this._updateLoadState,
     this._notifyStatusChange,
   ) : super([]) {
+    if (!_authInitialized) {
+      // A autenticação ainda está a ser resolvida.
+      // Não declarar que o cliente não possui reservas.
+      _updateLoadState(
+        const ReservationsLoadState(
+          isLoading: true,
+          hasLoaded: false,
+        ),
+      );
+      return;
+    }
+
     if (_userId != null && _userId.isNotEmpty) {
       unawaited(fetchReservations());
       _configureRealtimeSubscription();
@@ -62,6 +75,7 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
   final SupabaseDatabaseService _dbService;
   final String? _userId;
+  final bool _authInitialized;
   final void Function(ReservationsLoadState) _updateLoadState;
   final void Function(ReservationStatusNotification) _notifyStatusChange;
 
@@ -75,6 +89,12 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   final Map<String, String> _knownStatuses = {};
 
   Future<void> fetchReservations() async {
+    // Nunca consultar nem limpar reservas antes de a autenticação
+    // inicial estar resolvida.
+    if (!_authInitialized) {
+      return;
+    }
+
     final userId = _userId;
 
     if (userId == null || userId.isEmpty || !mounted) {
@@ -219,7 +239,10 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   void _configureRealtimeSubscription() {
     final userId = _userId;
 
-    if (userId == null || userId.isEmpty || !mounted) {
+    if (!_authInitialized ||
+        userId == null ||
+        userId.isEmpty ||
+        !mounted) {
       return;
     }
 
@@ -263,7 +286,7 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   }) async {
     final userId = _userId;
 
-    if (userId == null || userId.isEmpty) {
+    if (!_authInitialized || userId == null || userId.isEmpty) {
       throw Exception(
         'Inicia sessão para poderes efectuar uma reserva.',
       );
@@ -295,7 +318,7 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   }) async {
     final userId = _userId;
 
-    if (userId == null || userId.isEmpty) {
+    if (!_authInitialized || userId == null || userId.isEmpty) {
       throw Exception(
         'Inicia sessão para confirmares a compra.',
       );
@@ -363,7 +386,17 @@ final reservationsProvider =
     StateNotifierProvider<ReservationsNotifier, List<ReservationModel>>(
   (ref) {
     final dbService = ref.watch(supabaseDatabaseServiceProvider);
-    final user = ref.watch(authProvider).user;
+
+    // Observar apenas o ID e a conclusão da inicialização.
+    // Alterações de isLoading durante login ou outras operações
+    // não devem reconstruir desnecessariamente este provider.
+    final userId = ref.watch(
+      authProvider.select((authState) => authState.user?.id),
+    );
+
+    final authInitialized = ref.watch(
+      authProvider.select((authState) => authState.isInitialized),
+    );
 
     final loadStateController =
         ref.read(reservationsLoadStateProvider.notifier);
@@ -373,7 +406,8 @@ final reservationsProvider =
 
     return ReservationsNotifier(
       dbService,
-      user?.id,
+      userId,
+      authInitialized,
       (value) {
         loadStateController.state = value;
       },
