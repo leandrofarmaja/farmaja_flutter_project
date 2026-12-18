@@ -767,7 +767,18 @@ class _ReservationCardState extends State<_ReservationCard> {
       !_isCompleted &&
       !_isPaymentConfirmed;
 
-  bool get _canRate => _isCompleted && !reservation.isReviewed;
+  /// Só permite avaliar quando o estado da avaliação é conhecido.
+  /// Se a consulta das avaliações falhou, o botão fica oculto para
+  /// evitar uma avaliação duplicada.
+  bool get _canRate =>
+      _isCompleted &&
+      reservation.reviewStatusKnown &&
+      !reservation.isReviewed;
+
+  /// A reserva foi levantada, mas não foi possível verificar se já
+  /// foi avaliada.
+  bool get _reviewStatusUnavailable =>
+      _isCompleted && !reservation.reviewStatusKnown;
 
   DateTime? get _expiryDate {
     final value = DateTime.tryParse(reservation.expiryDate);
@@ -1749,11 +1760,19 @@ class _ReservationCardState extends State<_ReservationCard> {
                 ),
               ),
             ],
-            if (reservation.isReviewed)
+            if (reservation.reviewStatusKnown && reservation.isReviewed)
               _buildInformationMessage(
                 message: 'Esta reserva já foi avaliada.',
                 color: AppColors.success,
                 icon: Icons.check_circle_outline_rounded,
+              ),
+            if (_reviewStatusUnavailable)
+              _buildInformationMessage(
+                message: 'Não foi possível verificar se esta reserva já '
+                    'foi avaliada. Actualize a lista para tentar '
+                    'novamente.',
+                color: AppColors.warning,
+                icon: Icons.info_outline_rounded,
               ),
           ],
         ),
