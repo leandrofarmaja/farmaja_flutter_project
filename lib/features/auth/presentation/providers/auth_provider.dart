@@ -1,3 +1,6 @@
+Ficheiro: "lib/features/auth/presentation/providers/auth_provider.dart"
+
+Substitui o conteúdo integral pelo seguinte:
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -26,11 +29,18 @@ class AuthState {
   final String? error;
   final bool isPasswordRecovery;
 
+  /// Indica se a verificação inicial da sessão foi concluída.
+  ///
+  /// É independente de isLoading, que também é utilizado
+  /// durante operações como login e actualização do perfil.
+  final bool isInitialized;
+
   const AuthState({
     this.user,
     this.isLoading = false,
     this.error,
     this.isPasswordRecovery = false,
+    this.isInitialized = true,
   });
 
   AuthState copyWith({
@@ -40,6 +50,7 @@ class AuthState {
     bool clearUser = false,
     bool clearError = false,
     bool? isPasswordRecovery,
+    bool? isInitialized,
   }) {
     return AuthState(
       user: clearUser ? null : (user ?? this.user),
@@ -47,6 +58,7 @@ class AuthState {
       error: clearError ? null : (error ?? this.error),
       isPasswordRecovery:
           isPasswordRecovery ?? this.isPasswordRecovery,
+      isInitialized: isInitialized ?? this.isInitialized,
     );
   }
 }
@@ -62,7 +74,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
     this._authService,
     this._dbService,
     this._storageService,
-  ) : super(const AuthState(isLoading: true)) {
+  ) : super(
+          const AuthState(
+            isLoading: true,
+            isInitialized: false,
+          ),
+        ) {
     _authSubscription = _authService.authStateChanges.listen(
       _handleAuthEvent,
       onError: (Object error) {
@@ -71,6 +88,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
           isLoading: false,
           error: 'Ocorreu um erro no estado da autenticação.',
           isPasswordRecovery: state.isPasswordRecovery,
+          isInitialized: true,
         );
       },
     );
@@ -385,7 +403,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       if (currentUser == null) {
         if (!state.isPasswordRecovery) {
-          state = const AuthState();
+          state = const AuthState(
+            isInitialized: true,
+          );
+        } else {
+          state = state.copyWith(
+            isLoading: false,
+            isInitialized: true,
+          );
         }
         return;
       }
@@ -395,6 +420,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = AuthState(
         user: profile,
         isPasswordRecovery: state.isPasswordRecovery,
+        isInitialized: true,
       );
     } catch (e) {
       final recovery = state.isPasswordRecovery;
@@ -414,6 +440,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
             : 'Não foi possível validar o perfil desta conta. '
                 'Contacte o suporte FARCLIK.',
         isPasswordRecovery: recovery,
+        isInitialized: true,
       );
     }
   }
@@ -437,10 +464,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
       if (event == AuthChangeEvent.signedOut) {
         state = const AuthState();
       } else if (isRecovery) {
-        state = state.copyWith(isLoading: false);
+        state = state.copyWith(
+          isLoading: false,
+          isInitialized: true,
+        );
       } else if (event == AuthChangeEvent.initialSession) {
         state = AuthState(
           isPasswordRecovery: state.isPasswordRecovery,
+          isInitialized: true,
         );
       }
       return;
@@ -453,6 +484,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         user: profile,
         isPasswordRecovery:
             isRecovery || state.isPasswordRecovery,
+        isInitialized: true,
       );
     } catch (e) {
       final recovery =
@@ -473,6 +505,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
             : 'Não foi possível validar o perfil desta conta. '
                 'Contacte o suporte FARCLIK.',
         isPasswordRecovery: recovery,
+        isInitialized: true,
       );
     }
   }
