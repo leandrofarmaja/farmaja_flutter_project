@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -376,42 +375,58 @@ class SupabaseDatabaseService {
         return <ReservationModel>[];
       }
 
-      final reviewResponse = await _client
-          .from('avaliacoes')
-          .select('reservation_id, pharmacy_rating, created_at')
-          .eq('user_id', currentUser.id)
-          .order('created_at', ascending: false);
+      // Reservas com qualquer avaliação registada (a nota é opcional).
+      final reviewedReservationIds = <String>{};
+      final ratingByReservation = <String, double>{};
+      var reviewStatusKnown = true;
 
-      final reviewByReservation = <String, double>{};
+      // As avaliações são complementares.
+      // A sua falha nunca deve impedir o carregamento das reservas.
+      try {
+        final reviewResponse = await _client
+            .from('avaliacoes')
+            .select('reservation_id, pharmacy_rating, created_at')
+            .eq('user_id', currentUser.id)
+            .order('created_at', ascending: false);
 
-      for (final review
-          in List<Map<String, dynamic>>.from(reviewResponse)) {
-        final reservationId =
-            (review['reservation_id'] ?? '').toString();
-        final rating = review['pharmacy_rating'];
+        for (final review
+            in List<Map<String, dynamic>>.from(reviewResponse)) {
+          final reservationId =
+              (review['reservation_id'] ?? '').toString();
 
-        if (reservationId.isEmpty ||
-            rating is! num ||
-            reviewByReservation.containsKey(reservationId)) {
-          continue;
+          if (reservationId.isEmpty) continue;
+
+          // Existir uma linha já significa "avaliada",
+          // mesmo que a nota venha nula ou num formato inesperado.
+          reviewedReservationIds.add(reservationId);
+
+          final rating = review['pharmacy_rating'];
+
+          // As linhas vêm da mais recente para a mais antiga:
+          // mantém-se a primeira nota válida de cada reserva.
+          if (rating is num &&
+              !ratingByReservation.containsKey(reservationId)) {
+            ratingByReservation[reservationId] = rating.toDouble();
+          }
         }
-
-        reviewByReservation[reservationId] = rating.toDouble();
+      } catch (_) {
+        reviewStatusKnown = false;
       }
 
       return reservationRows.map((row) {
         final reservationId = (row['id'] ?? '').toString();
-        final rating = reviewByReservation[reservationId];
 
         return _reservationFromDatabase({
           ...row,
-          '_is_reviewed': rating != null,
-          '_review_rating': rating,
+          '_is_reviewed':
+              reviewedReservationIds.contains(reservationId),
+          '_review_rating': ratingByReservation[reservationId],
+          '_review_status_known': reviewStatusKnown,
         });
       }).toList();
     } on PostgrestException catch (e) {
       throw Exception(
-        'Não foi possível carregar as reservas e o estado das avaliações: ${e.message}',
+        'Não foi possível carregar as reservas: ${e.message}',
       );
     } catch (e) {
       throw Exception(
@@ -682,6 +697,9 @@ class SupabaseDatabaseService {
       status: (row['status'] ?? 'Aguardando confirmação').toString(),
       prescriptionUploaded: row['receita_enviada'] == true,
       isReviewed: row['_is_reviewed'] == true,
+      reviewStatusKnown: row['_review_status_known'] is bool
+          ? row['_review_status_known'] as bool
+          : true,
       reviewRating: row['_review_rating'] is num
           ? (row['_review_rating'] as num).toDouble()
           : null,
@@ -1196,10 +1214,10 @@ class SupabaseDatabaseService {
 
     try {
       var request = _client.from('farmacias').select(
-        'id, nome, provincia, municipio, bairro, endereco, '
-        'telefone, aberta_agora, avaliacao, foto_url, '
-        'latitude, longitude',
-      );
+            'id, nome, provincia, municipio, bairro, endereco, '
+            'telefone, aberta_agora, avaliacao, foto_url, '
+            'latitude, longitude',
+          );
 
       if (province != null && province.trim().isNotEmpty) {
         request = request.eq('provincia', province.trim());
