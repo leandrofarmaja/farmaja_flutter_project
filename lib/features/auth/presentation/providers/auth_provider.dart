@@ -1,6 +1,3 @@
-Ficheiro: "lib/features/auth/presentation/providers/auth_provider.dart"
-
-Substitui o conteúdo integral pelo seguinte:
 
 import 'dart:async';
 import 'dart:typed_data';
