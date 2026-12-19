@@ -7,6 +7,8 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
+import '../../../../core/services/supabase_storage_service.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../domain/medicine_model.dart';
 import '../providers/medicines_provider.dart';
 
@@ -73,6 +75,8 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final filterState = ref.watch(medicineFilterProvider);
     final medicinesAsync = ref.watch(medicinesListProvider);
+    final authState = ref.watch(authProvider);
+    final user = authState.user;
 
     final theme = Theme.of(context);
 
@@ -104,6 +108,19 @@ class HomeScreen extends ConsumerWidget {
               return const SizedBox.shrink();
             },
           ),
+          actions: [
+            if (user != null && user.role == 'customer')
+              Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: _HomeProfileAvatar(
+                  avatarPath: user.avatarPath,
+                  fullName: user.fullName,
+                  onTap: () {
+                    context.push('/profile');
+                  },
+                ),
+              ),
+          ],
         ),
         body: CustomScrollView(
           physics: const BouncingScrollPhysics(),
@@ -747,6 +764,161 @@ class HomeScreen extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Avatar da conta do cliente na barra superior.
+/// Mantém o URL assinado em cache enquanto o caminho da fotografia
+/// não mudar, evitando pedidos repetidos em cada reconstrução.
+class _HomeProfileAvatar extends ConsumerStatefulWidget {
+  final String? avatarPath;
+  final String fullName;
+  final VoidCallback onTap;
+
+  const _HomeProfileAvatar({
+    required this.avatarPath,
+    required this.fullName,
+    required this.onTap,
+  });
+
+  @override
+  ConsumerState<_HomeProfileAvatar> createState() =>
+      _HomeProfileAvatarState();
+}
+
+class _HomeProfileAvatarState
+    extends ConsumerState<_HomeProfileAvatar> {
+  late Future<String?> _avatarUrlFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _avatarUrlFuture = _loadAvatarUrl(widget.avatarPath);
+  }
+
+  @override
+  void didUpdateWidget(covariant _HomeProfileAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.avatarPath != widget.avatarPath) {
+      _avatarUrlFuture = _loadAvatarUrl(widget.avatarPath);
+    }
+  }
+
+  Future<String?> _loadAvatarUrl(String? path) async {
+    final normalizedPath = path?.trim();
+
+    if (normalizedPath == null || normalizedPath.isEmpty) {
+      return null;
+    }
+
+    try {
+      final storageService =
+          ref.read(supabaseStorageServiceProvider);
+
+      return await storageService.createSignedUrl(
+        bucket: SupabaseStorageService.avatarsBucket,
+        path: normalizedPath,
+        expiresInSeconds: 3600,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _getInitials(String name) {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty)
+        .toList();
+
+    if (parts.isEmpty) return 'U';
+
+    if (parts.length == 1) {
+      return parts.first.characters.first.toUpperCase();
+    }
+
+    return '${parts.first.characters.first}'
+            '${parts.last.characters.first}'
+        .toUpperCase();
+  }
+
+  Widget _buildFallbackAvatar() {
+    return Container(
+      width: 43,
+      height: 43,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFE8F7ED),
+        shape: BoxShape.circle,
+      ),
+      child: Text(
+        _getInitials(widget.fullName),
+        style: GoogleFonts.plusJakartaSans(
+          fontSize: 14,
+          fontWeight: FontWeight.w900,
+          color: const Color(0xFF15803D),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Abrir o meu perfil',
+      child: Material(
+        color: Colors.transparent,
+        shape: const CircleBorder(),
+        child: InkWell(
+          onTap: widget.onTap,
+          customBorder: const CircleBorder(),
+          child: Container(
+            width: 47,
+            height: 47,
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: const Color(0xFFDCEFE1),
+                width: 1.5,
+              ),
+            ),
+            child: ClipOval(
+              child: FutureBuilder<String?>(
+                future: _avatarUrlFuture,
+                builder: (context, snapshot) {
+                  final imageUrl = snapshot.data;
+
+                  if (snapshot.connectionState !=
+                          ConnectionState.done ||
+                      imageUrl == null ||
+                      imageUrl.isEmpty) {
+                    return _buildFallbackAvatar();
+                  }
+
+                  return Image.network(
+                    imageUrl,
+                    width: 43,
+                    height: 43,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) {
+                      return _buildFallbackAvatar();
+                    },
+                    loadingBuilder: (context, child, progress) {
+                      if (progress == null) return child;
+                      return _buildFallbackAvatar();
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
