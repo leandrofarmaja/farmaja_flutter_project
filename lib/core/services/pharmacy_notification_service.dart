@@ -1,4 +1,8 @@
+
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'supabase_database_service.dart';
@@ -30,6 +34,38 @@ class PharmacyNotificationService {
     return response.length;
   }
 
+  Future<void> _requestNotificationPermission() async {
+    try {
+      final status = await Permission.notification.status;
+
+      if (status.isGranted || status.isLimited) {
+        debugPrint(
+          '[FARCLIK PERMISSÕES] Notificações já autorizadas.',
+        );
+        return;
+      }
+
+      final result = await Permission.notification.request();
+
+      debugPrint(
+        '[FARCLIK PERMISSÕES] Resultado da autorização: $result.',
+      );
+
+      if (result.isPermanentlyDenied) {
+        debugPrint(
+          '[FARCLIK PERMISSÕES] Autorização bloqueada. '
+          'O utilizador terá de a activar nas definições do Android.',
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint(
+        '[FARCLIK PERMISSÕES] Não foi possível solicitar autorização: '
+        '$error',
+      );
+      debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
   RealtimeChannel subscribeToNewNotifications({
     required String pharmacyId,
     required void Function(PostgresChangePayload payload) onInsert,
@@ -50,6 +86,9 @@ class PharmacyNotificationService {
       '[FARCLIK REALTIME] A preparar subscrição. '
       'Farmácia: $normalizedPharmacyId',
     );
+
+    // O pedido de autorização não bloqueia a subscrição Realtime.
+    unawaited(_requestNotificationPermission());
 
     final channel = _client
         .channel('farmacia-notificacoes-$normalizedPharmacyId')
