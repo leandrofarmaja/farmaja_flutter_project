@@ -18,7 +18,10 @@ class PharmaciesScreen extends ConsumerWidget {
 
   static const Color _navy = Color(0xFF173B57);
   static const Color _green = Color(0xFF16A34A);
+  static const Color _darkGreen = Color(0xFF15803D);
   static const Color _muted = Color(0xFF64748B);
+  static const Color _border = Color(0xFFE5EEE8);
+  static const Color _surface = Color(0xFFF8FBF9);
 
   TextStyle _textStyle({
     double size = 13,
@@ -42,6 +45,7 @@ class PharmaciesScreen extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
           top: Radius.circular(28),
@@ -53,7 +57,7 @@ class PharmaciesScreen extends ConsumerWidget {
         minChildSize: 0.5,
         expand: false,
         builder: (context, scrollController) => Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
           child: ListView(
             controller: scrollController,
             children: [
@@ -73,27 +77,49 @@ class PharmaciesScreen extends ConsumerWidget {
                   _PharmacyImage(imagePath: pharmacy.logoUrl),
                   const SizedBox(width: 14),
                   Expanded(
-                    child: Text(
-                      pharmacy.name,
-                      style: _textStyle(
-                        size: 17,
-                        weight: FontWeight.w800,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          pharmacy.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: _textStyle(
+                            size: 16,
+                            weight: FontWeight.w800,
+                          ),
+                        ),
+                        if (pharmacy.address.trim().isNotEmpty) ...[
+                          const SizedBox(height: 5),
+                          Text(
+                            pharmacy.address,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: _textStyle(
+                              size: 11,
+                              color: _muted,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ],
               ),
-              if (pharmacy.address.trim().isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  pharmacy.address,
-                  style: _textStyle(
-                    size: 12,
-                    color: _muted,
-                  ),
+              const SizedBox(height: 22),
+              Container(
+                height: 1,
+                color: _border,
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Avaliações dos clientes',
+                style: _textStyle(
+                  size: 15,
+                  weight: FontWeight.w800,
                 ),
-              ],
-              const SizedBox(height: 20),
+              ),
+              const SizedBox(height: 14),
               PharmacyReviewsListWidget(
                 pharmacyId: pharmacy.id,
                 pharmacyName: pharmacy.name,
@@ -129,6 +155,7 @@ class PharmaciesScreen extends ConsumerWidget {
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleSpacing: 20,
+        toolbarHeight: 72,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -139,7 +166,7 @@ class PharmaciesScreen extends ConsumerWidget {
                 weight: FontWeight.w800,
               ),
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 3),
             Text(
               'Encontre os seus pontos de saúde',
               style: _textStyle(
@@ -185,7 +212,7 @@ class PharmaciesScreen extends ConsumerWidget {
                   onRefresh: refreshPharmacies,
                   child: ListView.builder(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+                    padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
                     itemCount: pharmacies.length,
                     itemBuilder: (context, index) {
                       final pharmacy = pharmacies[index];
@@ -201,14 +228,14 @@ class PharmaciesScreen extends ConsumerWidget {
                       )
                           .animate(
                             delay: Duration(
-                              milliseconds: index < 6 ? index * 65 : 0,
+                              milliseconds: index < 6 ? index * 55 : 0,
                             ),
                           )
-                          .fadeIn(duration: 350.ms)
+                          .fadeIn(duration: 320.ms)
                           .slideY(
-                            begin: 0.06,
+                            begin: 0.045,
                             end: 0,
-                            duration: 350.ms,
+                            duration: 320.ms,
                             curve: Curves.easeOutCubic,
                           );
                     },
@@ -282,7 +309,7 @@ class _SearchHeaderState extends State<_SearchHeader> {
     return Container(
       width: double.infinity,
       color: Colors.white,
-      padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+      padding: const EdgeInsets.fromLTRB(18, 5, 18, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -302,7 +329,7 @@ class _SearchHeaderState extends State<_SearchHeader> {
               color: const Color(0xFF64748B),
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 13),
           TextField(
             controller: _controller,
             onChanged: widget.onSearchChanged,
@@ -317,6 +344,7 @@ class _SearchHeaderState extends State<_SearchHeader> {
               hintStyle: GoogleFonts.plusJakartaSans(
                 color: const Color(0xFF94A3B8),
                 fontSize: 13,
+                fontWeight: FontWeight.w500,
               ),
               prefixIcon: const Icon(
                 LucideIcons.search,
@@ -340,19 +368,19 @@ class _SearchHeaderState extends State<_SearchHeader> {
                 vertical: 16,
               ),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(17),
+                borderRadius: BorderRadius.circular(16),
                 borderSide: const BorderSide(
                   color: Color(0xFFE5EEE8),
                 ),
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(17),
+                borderRadius: BorderRadius.circular(16),
                 borderSide: const BorderSide(
                   color: Color(0xFFE5EEE8),
                 ),
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(17),
+                borderRadius: BorderRadius.circular(16),
                 borderSide: const BorderSide(
                   color: Color(0xFF16A34A),
                   width: 1.4,
@@ -381,9 +409,11 @@ class _PharmacyCard extends StatelessWidget {
     final hasPhone = pharmacy.phone.trim().isNotEmpty;
 
     final openingHours = pharmacy.openingHours.trim();
+    final normalizedHours = openingHours.toLowerCase();
+
     final hasHours = openingHours.isNotEmpty &&
-        openingHours.toLowerCase() != 'desconhecido' &&
-        openingHours.toLowerCase() != 'não informado';
+        normalizedHours != 'desconhecido' &&
+        normalizedHours != 'não informado';
 
     final locationParts = <String>[
       if (pharmacy.neighborhood.trim().isNotEmpty)
@@ -395,24 +425,24 @@ class _PharmacyCard extends StatelessWidget {
     ];
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
+      margin: const EdgeInsets.only(bottom: 15),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(23),
+        borderRadius: BorderRadius.circular(21),
         border: Border.all(
           color: const Color(0xFFE5EEE8),
           width: 0.9,
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF173B57).withValues(alpha: 0.055),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
+            color: const Color(0xFF173B57).withValues(alpha: 0.045),
+            blurRadius: 20,
+            offset: const Offset(0, 7),
           ),
         ],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(15),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -420,7 +450,7 @@ class _PharmacyCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _PharmacyImage(imagePath: pharmacy.logoUrl),
-                const SizedBox(width: 14),
+                const SizedBox(width: 13),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -430,20 +460,20 @@ class _PharmacyCard extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.plusJakartaSans(
-                          fontSize: 15,
+                          fontSize: 14,
                           height: 1.35,
                           fontWeight: FontWeight.w800,
                           color: const Color(0xFF173B57),
                         ),
                       ),
                       if (locationParts.isNotEmpty) ...[
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 7),
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Icon(
                               Iconsax.location,
-                              size: 15,
+                              size: 14,
                               color: Color(0xFF16A34A),
                             ),
                             const SizedBox(width: 5),
@@ -461,7 +491,7 @@ class _PharmacyCard extends StatelessWidget {
                         ),
                       ],
                       if (pharmacy.rating > 0) ...[
-                        const SizedBox(height: 9),
+                        const SizedBox(height: 8),
                         InkWell(
                           onTap: onReviewsTap,
                           borderRadius: BorderRadius.circular(8),
@@ -473,7 +503,7 @@ class _PharmacyCard extends StatelessWidget {
                                 const Icon(
                                   Iconsax.star_1,
                                   color: Color(0xFFF59E0B),
-                                  size: 16,
+                                  size: 15,
                                 ),
                                 const SizedBox(width: 5),
                                 Text(
@@ -491,7 +521,7 @@ class _PharmacyCard extends StatelessWidget {
                                 Text(
                                   'Ver avaliações',
                                   style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 11,
+                                    fontSize: 10,
                                     fontWeight: FontWeight.w600,
                                     color: const Color(0xFF64748B),
                                   ),
@@ -507,12 +537,12 @@ class _PharmacyCard extends StatelessWidget {
               ],
             ),
             if (hasAddress || hasPhone) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: 15),
               const Divider(
                 height: 1,
                 color: Color(0xFFE5EEE8),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 13),
             ],
             if (hasAddress)
               _InfoRow(
@@ -527,7 +557,7 @@ class _PharmacyCard extends StatelessWidget {
               ),
             ],
             if (hasHours || pharmacy.isOpen24h) ...[
-              const SizedBox(height: 15),
+              const SizedBox(height: 14),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -536,8 +566,8 @@ class _PharmacyCard extends StatelessWidget {
                     _InfoBadge(
                       icon: Iconsax.clock,
                       label: openingHours,
-                      green: openingHours.toLowerCase() == 'aberta',
-                      red: openingHours.toLowerCase() == 'fechada',
+                      green: normalizedHours == 'aberta',
+                      red: normalizedHours == 'fechada',
                     ),
                   if (pharmacy.isOpen24h)
                     const _InfoBadge(
@@ -548,7 +578,7 @@ class _PharmacyCard extends StatelessWidget {
                 ],
               ),
             ],
-            const SizedBox(height: 13),
+            const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
@@ -561,7 +591,7 @@ class _PharmacyCard extends StatelessWidget {
                   'Avaliações',
                   style: GoogleFonts.plusJakartaSans(
                     fontWeight: FontWeight.w700,
-                    fontSize: 12,
+                    fontSize: 11,
                   ),
                 ),
                 style: TextButton.styleFrom(
@@ -571,7 +601,7 @@ class _PharmacyCard extends StatelessWidget {
                     vertical: 8,
                   ),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(11),
                   ),
                 ),
               ),
@@ -599,7 +629,7 @@ class _InfoRow extends StatelessWidget {
       children: [
         Icon(
           icon,
-          size: 16,
+          size: 15,
           color: const Color(0xFF16A34A),
         ),
         const SizedBox(width: 9),
@@ -607,7 +637,7 @@ class _InfoRow extends StatelessWidget {
           child: Text(
             text,
             style: GoogleFonts.plusJakartaSans(
-              fontSize: 12,
+              fontSize: 11,
               height: 1.5,
               color: const Color(0xFF64748B),
               fontWeight: FontWeight.w500,
@@ -648,12 +678,12 @@ class _InfoBadge extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.symmetric(
-        horizontal: 11,
-        vertical: 8,
+        horizontal: 10,
+        vertical: 7,
       ),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(11),
         border: Border.all(
           color: foreground.withValues(alpha: 0.10),
         ),
@@ -663,14 +693,14 @@ class _InfoBadge extends StatelessWidget {
         children: [
           Icon(
             icon,
-            size: 14,
+            size: 13,
             color: foreground,
           ),
           const SizedBox(width: 6),
           Text(
             label,
             style: GoogleFonts.plusJakartaSans(
-              fontSize: 11,
+              fontSize: 10,
               fontWeight: FontWeight.w700,
               color: foreground,
             ),
@@ -703,7 +733,7 @@ class _EmptyPharmacies extends StatelessWidget {
             height: 155,
             decoration: BoxDecoration(
               color: const Color(0xFFF3FAF5),
-              borderRadius: BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(26),
             ),
             padding: const EdgeInsets.all(12),
             child: Image.asset(
@@ -790,7 +820,7 @@ class _PharmaciesError extends StatelessWidget {
               height: 78,
               decoration: BoxDecoration(
                 color: const Color(0xFFFFF1F2),
-                borderRadius: BorderRadius.circular(25),
+                borderRadius: BorderRadius.circular(24),
               ),
               child: const Icon(
                 Icons.cloud_off_outlined,
@@ -837,7 +867,7 @@ class _PharmaciesError extends StatelessWidget {
                   vertical: 13,
                 ),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(13),
                 ),
               ),
             ),
