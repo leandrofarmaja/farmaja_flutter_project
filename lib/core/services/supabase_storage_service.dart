@@ -1,3 +1,4 @@
+
 import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -30,9 +31,10 @@ class SupabaseStorageService {
     );
   }
 
-  /// Envia a fotografia do perfil.
+  /// Envia uma nova fotografia de perfil sem substituir ficheiros anteriores.
   ///
-  /// Este método não simula URLs caso ocorra uma falha.
+  /// Cada envio recebe um caminho único para evitar reutilização de cache.
+  /// O caminho devolvido deve ser persistido no perfil do utilizador.
   Future<String> uploadAvatar({
     required String userId,
     required Uint8List fileBytes,
@@ -44,15 +46,21 @@ class SupabaseStorageService {
       throw ArgumentError('O ficheiro do avatar está vazio.');
     }
 
-    final safeFileName = _sanitizeFileName(fileName);
-    final path = '$userId/avatars/$safeFileName';
+    final extension = _getValidatedExtension(fileName);
+    final contentType = _getAvatarContentType(extension);
+
+    final uniqueName =
+        'avatar_${DateTime.now().microsecondsSinceEpoch}.$extension';
+
+    final path = '$userId/avatars/$uniqueName';
 
     await _client.storage.from(avatarsBucket).uploadBinary(
           path,
           fileBytes,
-          fileOptions: const FileOptions(
+          fileOptions: FileOptions(
             cacheControl: '3600',
-            upsert: true,
+            contentType: contentType,
+            upsert: false,
           ),
         );
 
@@ -100,16 +108,46 @@ class SupabaseStorageService {
     }
   }
 
-  String _sanitizeFileName(String fileName) {
-    final normalized = fileName.trim().replaceAll(
-          RegExp(r'[^a-zA-Z0-9._-]'),
-          '_',
-        );
+  String _getValidatedExtension(String fileName) {
+    final normalized = fileName.trim();
+    final index = normalized.lastIndexOf('.');
 
-    if (normalized.isEmpty || normalized == '.' || normalized == '..') {
-      throw ArgumentError('O nome do ficheiro é inválido.');
+    if (index < 0 || index == normalized.length - 1) {
+      throw ArgumentError(
+        'A fotografia deve estar em formato JPEG, PNG ou WebP.',
+      );
     }
 
-    return normalized;
+    final extension = normalized.substring(index + 1).toLowerCase();
+
+    const allowedExtensions = {
+      'jpg',
+      'jpeg',
+      'png',
+      'webp',
+    };
+
+    if (!allowedExtensions.contains(extension)) {
+      throw ArgumentError(
+        'Formato de fotografia não permitido. '
+        'Utilize JPEG, PNG ou WebP.',
+      );
+    }
+
+    return extension;
+  }
+
+  String _getAvatarContentType(String extension) {
+    switch (extension) {
+      case 'jpg':
+      case 'jpeg':
+        return 'image/jpeg';
+      case 'png':
+        return 'image/png';
+      case 'webp':
+        return 'image/webp';
+      default:
+        throw ArgumentError('Formato de fotografia não suportado.');
+    }
   }
 }
