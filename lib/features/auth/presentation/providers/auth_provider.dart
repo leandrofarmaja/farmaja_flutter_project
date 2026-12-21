@@ -25,11 +25,6 @@ class AuthState {
   final bool isLoading;
   final String? error;
   final bool isPasswordRecovery;
-
-  /// Indica se a verificação inicial da sessão foi concluída.
-  ///
-  /// É independente de isLoading, que também é utilizado
-  /// durante operações como login e actualização do perfil.
   final bool isInitialized;
 
   const AuthState({
@@ -66,6 +61,17 @@ class AuthNotifier extends StateNotifier<AuthState> {
   final SupabaseStorageService _storageService;
 
   StreamSubscription<dynamic>? _authSubscription;
+
+  // Impede que eventos de autenticação antigos substituam
+  // o estado produzido por eventos mais recentes.
+  int _authEventVersion = 0;
+
+  // Invalida leituras iniciadas antes de uma alteração do perfil.
+  int _profileMutationVersion = 0;
+
+  // Impede que eventos da mesma sessão interfiram numa
+  // actualização de perfil ou fotografia em curso.
+  bool _profileMutationInProgress = false;
 
   AuthNotifier(
     this._authService,
@@ -142,10 +148,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
         'Verifique os seus dados e tente novamente.';
   }
 
-  /// Carrega exclusivamente o perfil persistido no Supabase.
-  ///
-  /// Não cria perfis fictícios nem atribui automaticamente
-  /// uma função ao utilizador.
   Future<UserModel> _loadUserProfile(String id) async {
     final profile = await _dbService.getUserProfile(id);
 
@@ -187,10 +189,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
     return profile;
   }
 
-  /// Actualiza exclusivamente os dados pessoais autorizados.
-  ///
-  /// Preserva o ID, e-mail, função, nome da farmácia
-  /// e caminho da fotografia de perfil.
   Future<bool> updateUserProfile({
     required String fullName,
     required String phone,
@@ -211,9 +209,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
       return false;
     }
 
-    if (state.isLoading) {
+    if (state.isLoading || _profileMutationInProgress) {
       return false;
     }
+
+    final mutationVersion = ++_profileMutationVersion;
+    _profileMutationInProgress = true;
 
     state = state.copyWith(
       isLoading: true,
@@ -239,14 +240,18 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       await _dbService.upsertUserProfile(updatedUser);
 
-      if (_authService.currentUser?.id != existingUser.id) {
-        throw StateError(
-          'A sessão foi alterada durante a actualização do perfil.',
-        );
+      if (_authService.currentUser?.id != existingUser.id ||
+          mutationVersion != _profileMutationVersion) {
+        return false;
       }
 
       final refreshedProfile =
           await _loadUserProfile(existingUser.id);
+
+      if (_authService.currentUser?.id != existingUser.id ||
+          mutationVersion != _profileMutationVersion) {
+        return false;
+      }
 
       state = AuthState(
         user: refreshedProfile,
@@ -255,22 +260,25 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       return true;
     } catch (e) {
-      state = AuthState(
-        user: existingUser,
-        isLoading: false,
-        error: 'Não foi possível actualizar o perfil. '
-            'Verifique os dados e tente novamente. Detalhes: $e',
-        isPasswordRecovery: state.isPasswordRecovery,
-      );
+      if (_authService.currentUser?.id == existingUser.id &&
+          mutationVersion == _profileMutationVersion) {
+        state = AuthState(
+          user: existingUser,
+          isLoading: false,
+          error: 'Não foi possível actualizar o perfil. '
+              'Verifique os dados e tente novamente. Detalhes: $e',
+          isPasswordRecovery: state.isPasswordRecovery,
+        );
+      }
 
       return false;
+    } finally {
+      if (mutationVersion == _profileMutationVersion) {
+        _profileMutationInProgress = false;
+      }
     }
   }
 
-  /// Envia e guarda a fotografia de perfil do cliente.
-  ///
-  /// O ficheiro é enviado para o Storage e o respectivo
-  /// caminho é persistido no perfil do utilizador.
   Future<bool> updateUserAvatar({
     required Uint8List fileBytes,
     required String fileName,
@@ -288,7 +296,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       return false;
     }
 
-    if (state.isLoading) {
+    if (state.isLoading || _profileMutationInProgress) {
       return false;
     }
 
@@ -336,6 +344,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
       return false;
     }
 
+    final mutationVersion = ++_profileMutationVersion;
+    _profileMutationInProgress = true;
+
     state = state.copyWith(
       isLoading: true,
       clearError: true,
@@ -348,10 +359,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
         fileName: normalizedFileName,
       );
 
-      if (_authService.currentUser?.id != existingUser.id) {
-        throw StateError(
-          'A sessão foi alterada durante o envio da fotografia.',
-        );
+      if (_authService.currentUser?.id != existingUser.id ||
+          mutationVersion != _profileMutationVersion) {
+        return false;
       }
 
       final updatedUser = UserModel(
@@ -369,36 +379,63 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       await _dbService.upsertUserProfile(updatedUser);
 
-      if (_authService.currentUser?.id != existingUser.id) {
+      if (_authService.currentUser?.id != existingUser.id ||
+          mutationVersion != _profileMutationVersion) {
+        return false;
+      }
+
+      // Confirma no Supabase que o caminho da fotografia
+      // foi efectivamente persistido.
+      final refreshedProfile =
+          await _loadUserProfile(existingUser.id);
+
+      if (_authService.currentUser?.id != existingUser.id ||
+          mutationVersion != _profileMutationVersion) {
+        return false;
+      }
+
+      if (refreshedProfile.avatarPath != avatarPath) {
         throw StateError(
-          'A sessão foi alterada durante a gravação da fotografia.',
+          'O caminho da fotografia não foi confirmado na base de dados.',
         );
       }
 
       state = AuthState(
-        user: updatedUser,
+        user: refreshedProfile,
         isPasswordRecovery: state.isPasswordRecovery,
       );
 
       return true;
     } catch (e) {
-      state = AuthState(
-        user: existingUser,
-        isLoading: false,
-        error: 'Não foi possível actualizar a fotografia de perfil. '
-            'Verifique a ligação e tente novamente. Detalhes: $e',
-        isPasswordRecovery: state.isPasswordRecovery,
-      );
+      if (_authService.currentUser?.id == existingUser.id &&
+          mutationVersion == _profileMutationVersion) {
+        state = AuthState(
+          user: existingUser,
+          isLoading: false,
+          error: 'Não foi possível actualizar a fotografia de perfil. '
+              'Verifique a ligação e tente novamente. Detalhes: $e',
+          isPasswordRecovery: state.isPasswordRecovery,
+        );
+      }
 
       return false;
+    } finally {
+      if (mutationVersion == _profileMutationVersion) {
+        _profileMutationInProgress = false;
+      }
     }
   }
 
   Future<void> _initAuth() async {
+    final eventVersion = _authEventVersion;
+    final mutationVersion = _profileMutationVersion;
+
     try {
       final currentUser = _authService.currentUser;
 
       if (currentUser == null) {
+        if (eventVersion != _authEventVersion) return;
+
         if (!state.isPasswordRecovery) {
           state = const AuthState(
             isInitialized: true,
@@ -414,21 +451,35 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       final profile = await _loadUserProfile(currentUser.id);
 
+      if (eventVersion != _authEventVersion ||
+          mutationVersion != _profileMutationVersion ||
+          _authService.currentUser?.id != currentUser.id) {
+        return;
+      }
+
       state = AuthState(
         user: profile,
         isPasswordRecovery: state.isPasswordRecovery,
         isInitialized: true,
       );
     } catch (e) {
+      if (eventVersion != _authEventVersion ||
+          mutationVersion != _profileMutationVersion) {
+        return;
+      }
+
       final recovery = state.isPasswordRecovery;
 
-      if (!recovery && _authService.currentUser != null) {
+      if (!recovery &&
+          _authService.currentUser != null) {
         try {
           await _authService.signOut();
         } catch (_) {
           // O acesso permanece bloqueado.
         }
       }
+
+      if (eventVersion != _authEventVersion) return;
 
       state = AuthState(
         isLoading: false,
@@ -443,6 +494,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   Future<void> _handleAuthEvent(dynamic data) async {
+    final eventVersion = ++_authEventVersion;
     final AuthChangeEvent event = data.event;
 
     final bool isRecovery =
@@ -459,6 +511,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
     if (user == null) {
       if (event == AuthChangeEvent.signedOut) {
+        // Invalida qualquer operação de perfil em curso.
+        _profileMutationVersion++;
+        _profileMutationInProgress = false;
         state = const AuthState();
       } else if (isRecovery) {
         state = state.copyWith(
@@ -474,8 +529,30 @@ class AuthNotifier extends StateNotifier<AuthState> {
       return;
     }
 
+    // Um evento da mesma sessão não deve substituir o resultado
+    // de uma actualização de perfil ou fotografia em curso.
+    if (_profileMutationInProgress &&
+        state.user?.id == user.id) {
+      return;
+    }
+
+    // Uma mudança efectiva de utilizador invalida operações antigas.
+    if (state.user?.id != null &&
+        state.user!.id != user.id) {
+      _profileMutationVersion++;
+      _profileMutationInProgress = false;
+    }
+
+    final mutationVersion = _profileMutationVersion;
+
     try {
       final profile = await _loadUserProfile(user.id);
+
+      if (eventVersion != _authEventVersion ||
+          mutationVersion != _profileMutationVersion ||
+          _authService.currentUser?.id != user.id) {
+        return;
+      }
 
       state = AuthState(
         user: profile,
@@ -484,6 +561,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
         isInitialized: true,
       );
     } catch (e) {
+      if (eventVersion != _authEventVersion ||
+          mutationVersion != _profileMutationVersion ||
+          _authService.currentUser?.id != user.id) {
+        return;
+      }
+
       final recovery =
           isRecovery || state.isPasswordRecovery;
 
@@ -494,6 +577,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
           // Não conceder acesso sem perfil válido.
         }
       }
+
+      if (eventVersion != _authEventVersion) return;
 
       state = AuthState(
         isLoading: false,
@@ -517,7 +602,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
       clearUser: true,
     );
 
-    // 1. Autenticar as credenciais.
     User? authenticatedUser;
 
     try {
@@ -542,18 +626,21 @@ class AuthNotifier extends StateNotifier<AuthState> {
       return false;
     }
 
-    // 2. Validar o perfil separadamente.
     try {
       final profile =
           await _loadUserProfile(authenticatedUser.id);
 
+      if (_authService.currentUser?.id != authenticatedUser.id) {
+        return false;
+      }
+
       state = AuthState(user: profile);
       return true;
     } catch (e) {
-      // A autenticação foi aceite, mas o perfil falhou.
-      // Terminar a sessão independentemente do tipo de erro.
       try {
-        await _authService.signOut();
+        if (_authService.currentUser?.id == authenticatedUser.id) {
+          await _authService.signOut();
+        }
       } catch (_) {
         // O acesso continua bloqueado no estado local.
       }
@@ -616,10 +703,17 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
         try {
           final profile = await _loadUserProfile(user.id);
+
+          if (_authService.currentUser?.id != user.id) {
+            return false;
+          }
+
           state = AuthState(user: profile);
         } catch (_) {
           try {
-            await _authService.signOut();
+            if (_authService.currentUser?.id == user.id) {
+              await _authService.signOut();
+            }
           } catch (_) {
             // Não atribuir um papel fictício.
           }
