@@ -18,10 +18,8 @@ class PharmaciesScreen extends ConsumerWidget {
 
   static const Color _navy = Color(0xFF173B57);
   static const Color _green = Color(0xFF16A34A);
-  static const Color _darkGreen = Color(0xFF15803D);
   static const Color _muted = Color(0xFF64748B);
   static const Color _border = Color(0xFFE5EEE8);
-  static const Color _surface = Color(0xFFF8FBF9);
 
   TextStyle _textStyle({
     double size = 13,
