@@ -761,14 +761,34 @@ class SupabaseDatabaseService {
     }
 
     try {
-      await _client.rpc(
+      // A RPC devolve a linha actualizada em JSONB. Guardamos
+      // essa resposta para não confundir uma falha do SELECT
+      // posterior com uma falha da confirmação já executada.
+      final rpcResult = await _client.rpc(
         'cliente_confirmar_pagamento',
         params: {
           'p_reserva_id': reservationId.trim(),
         },
       );
 
-      return await _reloadReservation(reservationId.trim());
+      final updatedReservation = _mapFromRpcResult(rpcResult);
+      final returnedId = updatedReservation?['id']?.toString();
+
+      if (updatedReservation == null ||
+          returnedId != reservationId.trim()) {
+        throw Exception(
+          'O Supabase não devolveu os dados actualizados da reserva.',
+        );
+      }
+
+      // Preferimos devolver a reserva completa, incluindo medicamento
+      // e farmácia. Se apenas esta leitura falhar, usamos a linha
+      // confirmada pela RPC, sem repetir a operação no servidor.
+      try {
+        return await _reloadReservation(reservationId.trim());
+      } catch (_) {
+        return _reservationFromDatabase(updatedReservation);
+      }
     } on PostgrestException catch (e) {
       throw Exception(
         'Não foi possível confirmar a compra do cliente: ${e.message}',
@@ -802,14 +822,34 @@ class SupabaseDatabaseService {
     }
 
     try {
-      await _client.rpc(
+      // A RPC devolve a linha actualizada em JSONB. Guardamos
+      // essa resposta para não confundir uma falha do SELECT
+      // posterior com uma falha da confirmação já executada.
+      final rpcResult = await _client.rpc(
         'farmacia_confirmar_pagamento',
         params: {
           'p_reserva_id': reservationId.trim(),
         },
       );
 
-      return await _reloadReservation(reservationId.trim());
+      final updatedReservation = _mapFromRpcResult(rpcResult);
+      final returnedId = updatedReservation?['id']?.toString();
+
+      if (updatedReservation == null ||
+          returnedId != reservationId.trim()) {
+        throw Exception(
+          'O Supabase não devolveu os dados actualizados da reserva.',
+        );
+      }
+
+      // Preferimos devolver a reserva completa, incluindo medicamento
+      // e farmácia. Se apenas esta leitura falhar, usamos a linha
+      // confirmada pela RPC, sem repetir a operação no servidor.
+      try {
+        return await _reloadReservation(reservationId.trim());
+      } catch (_) {
+        return _reservationFromDatabase(updatedReservation);
+      }
     } on PostgrestException catch (e) {
       throw Exception(
         'Não foi possível confirmar a venda da farmácia: ${e.message}',
@@ -1064,8 +1104,7 @@ class SupabaseDatabaseService {
     }
   }
 
-  Future<List<PharmacyPaymentModel>>
-      getAllPharmacyPayments() async {
+  Future<List<PharmacyPaymentModel>> getAllPharmacyPayments() async {
     final currentUser = _client.auth.currentUser;
 
     if (currentUser == null) {
@@ -1618,8 +1657,7 @@ class SupabaseDatabaseService {
   // RECEITAS MÉDICAS
   // ============================================================
 
-  Future<List<PrescriptionModel>> getPrescriptionsForPharmacy()
-      async {
+  Future<List<PrescriptionModel>> getPrescriptionsForPharmacy() async {
     _unsupported('Consulta de receitas médicas');
   }
 
@@ -1824,8 +1862,7 @@ class SupabaseDatabaseService {
   // NOTIFICAÇÕES ADMINISTRATIVAS
   // ============================================================
 
-  Future<List<AdminNotificationModel>> getAdminNotifications()
-      async {
+  Future<List<AdminNotificationModel>> getAdminNotifications() async {
     _unsupported(
       'Consulta de notificações administrativas',
     );
