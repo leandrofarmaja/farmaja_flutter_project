@@ -1,4 +1,4 @@
-
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -73,6 +73,7 @@ class _PharmacyDashboardScreenState
   late TabController _tabController;
 
   String _searchQuery = '';
+  int _searchClearCount = 0;
   String _selectedStatsPeriod = 'Dia';
   bool _isSigningOut = false;
 
@@ -87,11 +88,6 @@ class _PharmacyDashboardScreenState
     _tabController = TabController(length: 5, vsync: this);
     _tabController.addListener(_handleTabChange);
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        ref.read(pharmacyDashboardProvider.notifier).loadDashboardData();
-      }
-    });
   }
 
   void _handleTabChange() {
@@ -347,10 +343,180 @@ class _PharmacyDashboardScreenState
     );
   }
 
-  Future<void> _confirmPhysicalDelivery(dynamic reservation) async {
-    final reservationId = reservation.id as String;
+  /// Confirma o pagamento recebido pela farmácia.
+  ///
+  /// O botão só activa depois do QR Code e da confirmação do cliente.
+  Future<void> _confirmPharmacyPayment(ReservationModel reservation) async {
+    final reservationId = reservation.id.trim();
+    final status = reservation.status.trim().toLowerCase();
 
-    if (_processingReservations.contains(reservationId)) return;
+    if (reservationId.isEmpty ||
+        _processingReservations.contains(reservationId)) {
+      return;
+    }
+
+    final isExpired = status == 'expirada' || status == 'expired';
+    final isCancelled = status == 'cancelada' ||
+        status == 'cancelado' ||
+        status == 'cancelled' ||
+        status == 'canceled';
+    final isDelivered = status == 'levantada' ||
+        status == 'entregue' ||
+        status == 'resgatado' ||
+        status == 'completed';
+
+    if (isExpired || isCancelled || isDelivered) {
+      _showMessage(
+        'Não é possível confirmar o pagamento de uma reserva expirada, cancelada ou concluída.',
+        isError: true,
+      );
+      return;
+    }
+
+    if (reservation.clienteConfirmouPagamentoEm == null ||
+        reservation.qrValidadoEm == null) {
+      _showMessage(
+        'Antes de confirmar o pagamento, o cliente deve confirmar a operação e o QR Code deve estar validado.',
+        isError: true,
+      );
+      return;
+    }
+
+    final alreadyConfirmed =
+        reservation.farmaciaConfirmouPagamentoEm != null;
+
+    if (alreadyConfirmed) {
+      _showMessage('A farmácia já confirmou este pagamento.');
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        icon: const Icon(
+          Icons.payments_rounded,
+          color: AppColors.primary,
+          size: 40,
+        ),
+        title: const Text('Confirmar pagamento'),
+        content: const Text(
+          'Confirma apenas se recebeste efectivamente o pagamento '
+          'do cliente. Esta confirmação será registada separadamente '
+          'da confirmação do cliente.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Confirmar pagamento'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _processingReservations.add(reservationId));
+
+    try {
+      // 1. Confirmação do pagamento.
+      final ReservationModel updatedReservation;
+
+      try {
+        updatedReservation = await ref
+            .read(pharmacyDashboardProvider.notifier)
+            .confirmarPagamentoComoFarmacia(
+              reservationId: reservationId,
+            );
+
+        if (updatedReservation.farmaciaConfirmouPagamentoEm == null) {
+          throw Exception(
+            'O servidor não confirmou o registo do pagamento pela farmácia.',
+          );
+        }
+      } catch (e) {
+        _showMessage(
+          'Não foi possível confirmar o pagamento. Detalhe: $e',
+          isError: true,
+        );
+        return;
+      }
+
+      if (!mounted) return;
+
+      // 2. Actualização do painel. O pagamento já está registado.
+      var refreshFailed = false;
+      var refreshPending = false;
+
+      try {
+        await ref
+            .read(pharmacyDashboardProvider.notifier)
+            .loadDashboardData(silent: true)
+            .timeout(const Duration(seconds: 25));
+
+        if (!mounted) return;
+
+        final refreshedState = ref.read(pharmacyDashboardProvider);
+        refreshFailed = refreshedState.error != null &&
+            refreshedState.error!.trim().isNotEmpty;
+      } on TimeoutException {
+        refreshPending = true;
+      } catch (_) {
+        refreshFailed = true;
+      }
+
+      if (!mounted) return;
+
+      if (refreshPending) {
+        _showMessage(
+          'Pagamento confirmado. A actualização do painel ainda está em curso.',
+        );
+      } else if (refreshFailed) {
+        _showMessage(
+          'Pagamento confirmado, mas não foi possível actualizar o painel. '
+          'Actualiza os dados para ver o estado mais recente.',
+          isError: true,
+        );
+      } else if (updatedReservation.clienteConfirmouPagamentoEm == null) {
+        _showMessage(
+          'Pagamento confirmado pela farmácia. '
+          'A aguardar confirmação do cliente.',
+        );
+      } else {
+        _showMessage(
+          'Pagamento confirmado por ambas as partes. '
+          'Já podes confirmar a entrega após validar o QR Code.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _processingReservations.remove(reservationId));
+      }
+    }
+  }
+
+  Future<void> _confirmPhysicalDelivery(ReservationModel reservation) async {
+    final reservationId = reservation.id.trim();
+
+    if (reservationId.isEmpty || _processingReservations.contains(reservationId)) return;
+
+    final status = reservation.status.trim().toLowerCase();
+    final paymentConfirmed =
+        reservation.clienteConfirmouPagamentoEm != null &&
+        reservation.farmaciaConfirmouPagamentoEm != null;
+    final qrValidated = reservation.qrValidadoEm != null;
+
+    if (status != 'pago' && status != 'paid') {
+      _showMessage('A reserva ainda não está no estado de pagamento confirmado.', isError: true);
+      return;
+    }
+    if (!paymentConfirmed || !qrValidated) {
+      _showMessage('É necessário confirmar o pagamento por ambas as partes e validar o QR Code.', isError: true);
+      return;
+    }
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -387,13 +553,29 @@ class _PharmacyDashboardScreenState
           .read(pharmacyDashboardProvider.notifier)
           .confirmarLevantamento(reservationId);
 
+      if (!mounted) return;
+
       await ref
           .read(pharmacyDashboardProvider.notifier)
-          .loadDashboardData();
+          .loadDashboardData(silent: true);
 
-      if (mounted) {
-        _showMessage('Medicação entregue com sucesso.');
+      if (!mounted) return;
+
+      final refreshedMatches = ref.read(pharmacyDashboardProvider).reservations
+          .where((item) => item.id == reservationId);
+      final refreshed = refreshedMatches.isEmpty ? null : refreshedMatches.first;
+      if (refreshed == null ||
+          refreshed.status.trim().toLowerCase() != 'levantada' ||
+          refreshed.clienteConfirmouPagamentoEm == null ||
+          refreshed.farmaciaConfirmouPagamentoEm == null) {
+        _showMessage(
+          'O pedido foi enviado, mas o painel ainda não confirmou o levantamento. Actualiza os dados antes de repetir a operação.',
+          isError: true,
+        );
+        return;
       }
+
+      _showMessage('Entrega confirmada e reserva concluída.');
     } catch (e) {
       if (mounted) {
         _showMessage(
@@ -754,7 +936,10 @@ class _PharmacyDashboardScreenState
   }
 
   Widget _buildDashboardBody(PharmacyDashboardState state) {
-    if (state.error != null && state.error!.trim().isNotEmpty) {
+    final hasError = state.error != null && state.error!.trim().isNotEmpty;
+
+    // Ecrã de erro completo só quando não há dados para mostrar.
+    if (hasError && state.pharmacyDetails == null) {
       return Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -795,6 +980,19 @@ class _PharmacyDashboardScreenState
 
     return Column(
       children: [
+        if (hasError)
+          Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(maxHeight: 96),
+            color: Colors.red.shade50,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: SingleChildScrollView(
+              child: Text(
+                state.error!,
+                style: TextStyle(color: Colors.red.shade900, fontSize: 12),
+              ),
+            ),
+          ),
         _buildSubscriptionBanner(state),
         Expanded(
           child: TabBarView(
@@ -978,6 +1176,8 @@ class _PharmacyDashboardScreenState
   String _getReservationStatusLabel(String status) {
     switch (status.trim().toLowerCase()) {
       case 'levantada':
+      case 'resgatado':
+      case 'entregue':
         return 'Levantada';
 
       case 'pago':
@@ -987,6 +1187,21 @@ class _PharmacyDashboardScreenState
       case 'expirada':
       case 'expired':
         return 'Expirada';
+
+      case 'cancelada':
+      case 'cancelado':
+      case 'cancelled':
+      case 'canceled':
+        return 'Cancelada';
+
+      case 'completed':
+        return 'Concluída';
+
+      case 'aguardando confirmação':
+      case 'aguardando confirmacao':
+      case 'pending':
+      case 'active':
+        return 'Aguardando confirmação';
 
       default:
         return 'Aguardando confirmação';
@@ -1047,7 +1262,9 @@ class _PharmacyDashboardScreenState
     final periodEnd = _getStatsPeriodEnd(periodStart);
 
     // Só são contabilizadas vendas levantadas com ambas as confirmações.
-    // A data de referência é a data em que a reserva foi criada.
+    // Limitação do modelo actual: não existe timestamp de levantamento.
+    // Por isso, o período usa a data da reserva e não deve ser interpretado
+    // como data exacta da conclusão da venda.
     final registeredSalesInPeriod = state.reservations.where((reservation) {
       if (!_isCompleted(reservation)) return false;
 
@@ -1075,6 +1292,11 @@ class _PharmacyDashboardScreenState
             'Visão geral do desempenho',
             style: FarclikType.h2,
           ).cascade(1),
+          const SizedBox(height: 8),
+          const Text(
+            'Nota: o período é calculado pela data de criação da reserva. O modelo actual não disponibiliza a data exacta do levantamento.',
+            style: TextStyle(fontSize: 11, color: Colors.black54),
+          ),
           const SizedBox(height: 12),
           SegmentedButton<String>(
             segments: const [
@@ -1185,7 +1407,9 @@ class _PharmacyDashboardScreenState
             SizedBox(
               width: double.infinity,
               child: _buildEmptyState(
-                'Ainda não existem reservas para apresentar.',
+                state.reservationsLoadFailed
+                    ? 'Não foi possível carregar as reservas.'
+                    : 'Ainda não existem reservas para apresentar.',
               ),
             )
           else
@@ -1196,9 +1420,14 @@ class _PharmacyDashboardScreenState
               final paid = label == 'Pago';
               final expired = label == 'Expirada';
 
-              final color = completed || paid
+              final cancelled = label == 'Cancelada';
+              final delivered = label == 'Levantada' ||
+                  label == 'Entregue' ||
+                  label == 'Concluída';
+
+              final color = completed || paid || delivered
                   ? Colors.green
-                  : expired
+                  : expired || cancelled
                       ? Colors.red
                       : AppColors.primary;
 
@@ -1207,8 +1436,10 @@ class _PharmacyDashboardScreenState
                   leading: CircleAvatar(
                     backgroundColor: color.withValues(alpha: 0.12),
                     child: Icon(
-                      completed
+                      completed || delivered
                           ? Icons.check
+                          : cancelled
+                              ? Icons.cancel_outlined
                           : paid
                               ? Icons.payments
                               : expired
@@ -1282,6 +1513,326 @@ class _PharmacyDashboardScreenState
     );
   }
 
+  Widget _buildReservationsTab(PharmacyDashboardState state) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('Validar código de levantamento'),
+              onPressed: _showQrScannerModal,
+            ),
+          ).cascade(0),
+        ),
+        Expanded(
+          child: state.reservations.isEmpty
+              ? _buildEmptyState(
+                  state.reservationsLoadFailed
+                      ? 'Não foi possível carregar as reservas. '
+                          'Actualiza os dados para tentar novamente.'
+                      : 'Ainda não existem reservas.',
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+                  itemCount: state.reservations.length,
+                  itemBuilder: (context, index) {
+                    final reservation = state.reservations[index];
+
+                    final rawStatus =
+                        reservation.status.trim().toLowerCase();
+
+                    final label = _getReservationStatusLabel(
+                      reservation.status,
+                    );
+
+                    final completed = _isCompleted(reservation);
+                    final paid = rawStatus == 'pago' ||
+                        rawStatus == 'paid';
+                    final expired = label == 'Expirada';
+                    final cancelled = label == 'Cancelada';
+                    final delivered = label == 'Levantada' ||
+                        label == 'Entregue' ||
+                        label == 'Concluída';
+
+                    final qrValidated =
+                        reservation.qrValidadoEm != null;
+
+                    final clientConfirmed =
+                        reservation.clienteConfirmouPagamentoEm != null;
+
+                    final pharmacyConfirmed =
+                        reservation.farmaciaConfirmouPagamentoEm != null;
+
+                    // O botão aparece em todas as reservas por confirmar.
+                    // Activo depois do QR Code e da confirmação do cliente.
+                    final canConfirmPharmacyPayment =
+                        (rawStatus == 'aguardando confirmação' ||
+                            rawStatus == 'aguardando confirmacao' ||
+                            rawStatus == 'pending' ||
+                            rawStatus == 'active' ||
+                            paid) &&
+                        !pharmacyConfirmed &&
+                        !completed &&
+                        !expired &&
+                        !cancelled;
+
+                    // A entrega exige pagamento confirmado por ambas
+                    // as partes e validação do QR Code.
+                    final canConfirmDelivery =
+                        paid &&
+                        qrValidated &&
+                        clientConfirmed &&
+                        pharmacyConfirmed &&
+                        !expired &&
+                        !completed;
+
+                    final isProcessing =
+                        _processingReservations.contains(reservation.id);
+
+                    final statusColor = completed || paid || delivered
+                        ? Colors.green
+                        : expired || cancelled
+                            ? Colors.red
+                            : Colors.amber.shade800;
+
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    reservation.medicineName,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: statusColor.withValues(
+                                      alpha: 0.12,
+                                    ),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    label,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: statusColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text('Código: ${reservation.pickupCode}'),
+                            Text(
+                              'Preço: ${reservation.totalPriceKz.toInt()} Kz',
+                            ),
+                            const SizedBox(height: 2),
+
+                            if (!expired && !cancelled && !delivered && !qrValidated)
+                              const Row(
+                                children: [
+                                  Icon(
+                                    Iconsax.clock,
+                                    size: 16,
+                                    color: _kOrange,
+                                  ),
+                                  SizedBox(width: 6),
+                                  Text('Prazo de levantamento: 2 horas'),
+                                ],
+                              ),
+
+                            if (!expired && !cancelled) ...[
+                              const Divider(height: 20),
+                              Row(
+                                children: [
+                                  Icon(
+                                    qrValidated
+                                        ? Icons.qr_code_rounded
+                                        : Icons.qr_code_2_rounded,
+                                    size: 17,
+                                    color: qrValidated
+                                        ? Colors.green.shade700
+                                        : Colors.orange.shade800,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'QR Code: ${qrValidated ? "Validado — código confirmado" : "Pendente"}',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        color: qrValidated
+                                            ? Colors.green.shade700
+                                            : Colors.orange.shade800,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+
+                              // Confirmações independentes do pagamento.
+                              Row(
+                                children: [
+                                  Icon(
+                                    clientConfirmed
+                                        ? Icons.check_circle
+                                        : Icons.pending_outlined,
+                                    size: 17,
+                                    color: clientConfirmed
+                                        ? Colors.green
+                                        : Colors.orange,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: Text(
+                                      clientConfirmed
+                                          ? 'Pagamento confirmado pelo cliente'
+                                          : 'A aguardar confirmação do cliente',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 7),
+                              Row(
+                                children: [
+                                  Icon(
+                                    pharmacyConfirmed
+                                        ? Icons.check_circle
+                                        : Icons.pending_outlined,
+                                    size: 17,
+                                    color: pharmacyConfirmed
+                                        ? Colors.green
+                                        : Colors.orange,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: Text(
+                                      pharmacyConfirmed
+                                          ? 'Pagamento confirmado pela farmácia'
+                                          : 'A aguardar confirmação da farmácia',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+
+                            if (isProcessing) ...[
+                              const SizedBox(height: 12),
+                              const LinearProgressIndicator(),
+                            ] else if (canConfirmPharmacyPayment) ...[
+                              const SizedBox(height: 14),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton.icon(
+                                  icon: const Icon(Icons.payments_rounded),
+                                  label: const Text(
+                                    'Confirmar pagamento pela farmácia',
+                                  ),
+                                  onPressed: qrValidated && clientConfirmed
+                                      ? () => _confirmPharmacyPayment(
+                                            reservation,
+                                          )
+                                      : null,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                qrValidated && clientConfirmed
+                                    ? 'Confirma apenas depois de receberes '
+                                        'efectivamente o pagamento.'
+                                    : 'Activa depois de ler o QR Code e de o '
+                                        'cliente confirmar o pagamento.',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 11,
+                                  color: Colors.grey.shade700,
+                                ),
+                              ),
+                            ] else if (!completed &&
+                                !expired &&
+                                !cancelled &&
+                                !delivered &&
+                                pharmacyConfirmed &&
+                                !clientConfirmed) ...[
+                              const SizedBox(height: 12),
+                              const Text(
+                                'A tua confirmação foi registada. '
+                                'Aguarda a confirmação do cliente.',
+                                style: TextStyle(
+                                  color: Colors.orange,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ] else if (!completed &&
+                                !expired &&
+                                paid) ...[
+                              const SizedBox(height: 12),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton.icon(
+                                  icon: const Icon(
+                                    Icons.inventory_2_rounded,
+                                  ),
+                                  label: Text(
+                                    canConfirmDelivery
+                                        ? 'Confirmar entrega ao cliente'
+                                        : 'Aguardar validação do QR Code',
+                                  ),
+                                  onPressed: canConfirmDelivery
+                                      ? () => _confirmPhysicalDelivery(
+                                            reservation,
+                                          )
+                                      : null,
+                                ),
+                              ),
+                              if (!canConfirmDelivery) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  'A entrega só pode ser confirmada depois '
+                                  'do pagamento confirmado por ambas as partes '
+                                  'e da validação do QR Code.',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 11,
+                                    color: Colors.grey,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ],
+                        ),
+                      ),
+                    ).cascade(index);
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
   // -------------------------------------------------------------------------
   // Medicamentos
   // -------------------------------------------------------------------------
@@ -1300,14 +1851,20 @@ class _PharmacyDashboardScreenState
       children: [
         Padding(
           padding: const EdgeInsets.all(16),
-          child: TextField(
+          child: TextFormField(
+            // A chave limpa o texto quando se carrega no X.
+            key: ValueKey(_searchClearCount),
+            initialValue: _searchQuery,
             decoration: InputDecoration(
               hintText: 'Pesquisar medicamentos no stock...',
               prefixIcon: const Icon(LucideIcons.search),
               suffixIcon: _searchQuery.isNotEmpty
                   ? IconButton(
                       icon: const Icon(Icons.clear),
-                      onPressed: () => setState(() => _searchQuery = ''),
+                      onPressed: () => setState(() {
+                        _searchQuery = '';
+                        _searchClearCount++;
+                      }),
                     )
                   : null,
             ),
@@ -1418,23 +1975,10 @@ class _PharmacyDashboardScreenState
                                   icon: const Icon(Icons.remove, size: 16),
                                   tooltip: 'Reduzir stock',
                                   onPressed: medicine.stockQuantity > 0
-                                      ? () {
-                                          _runOperation(
-                                            () => ref
-                                                .read(
-                                                  pharmacyDashboardProvider
-                                                      .notifier,
-                                                )
-                                                .updateStock(
-                                                  medicine.id,
-                                                  medicine.stockQuantity - 1,
-                                                ),
-                                            successMessage:
-                                                'Stock actualizado.',
-                                            failureMessage:
-                                                'Não foi possível actualizar o stock.',
-                                          );
-                                        }
+                                      ? () => _changeStock(
+                                            medicine,
+                                            medicine.stockQuantity - 1,
+                                          )
                                       : null,
                                 ),
                                 Padding(
@@ -1451,22 +1995,10 @@ class _PharmacyDashboardScreenState
                                 IconButton.outlined(
                                   icon: const Icon(Icons.add, size: 16),
                                   tooltip: 'Aumentar stock',
-                                  onPressed: () {
-                                    _runOperation(
-                                      () => ref
-                                          .read(
-                                            pharmacyDashboardProvider
-                                                .notifier,
-                                          )
-                                          .updateStock(
-                                            medicine.id,
-                                            medicine.stockQuantity + 1,
-                                          ),
-                                      successMessage: 'Stock actualizado.',
-                                      failureMessage:
-                                          'Não foi possível actualizar o stock.',
-                                    );
-                                  },
+                                  onPressed: () => _changeStock(
+                                    medicine,
+                                    medicine.stockQuantity + 1,
+                                  ),
                                 ),
                                 const Spacer(),
                                 IconButton(
@@ -1497,6 +2029,16 @@ class _PharmacyDashboardScreenState
                 ),
         ),
       ],
+    );
+  }
+
+  void _changeStock(MedicineModel medicine, int newStock) {
+    _runOperation(
+      () => ref
+          .read(pharmacyDashboardProvider.notifier)
+          .updateStock(medicine.id, newStock),
+      successMessage: 'Stock actualizado.',
+      failureMessage: 'Não foi possível actualizar o stock.',
     );
   }
 
@@ -1563,195 +2105,13 @@ class _PharmacyDashboardScreenState
   }
 
   // -------------------------------------------------------------------------
-  // Reservas
-  // -------------------------------------------------------------------------
-
-  Widget _buildReservationsTab(PharmacyDashboardState state) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              icon: const Icon(Icons.qr_code_scanner),
-              label: const Text('Validar código de levantamento'),
-              onPressed: _showQrScannerModal,
-            ),
-          ).cascade(0),
-        ),
-        Expanded(
-          child: state.reservations.isEmpty
-              ? _buildEmptyState('Ainda não existem reservas.')
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
-                  itemCount: state.reservations.length,
-                  itemBuilder: (context, index) {
-                    final reservation = state.reservations[index];
-
-                    final label = _getReservationStatusLabel(
-                      reservation.status,
-                    );
-
-                    final completed = _isCompleted(reservation);
-                    final paid = label == 'Pago';
-                    final expired = label == 'Expirada';
-
-                    final qrValidated = reservation.qrValidadoEm != null;
-
-                    // A validação do QR confirma o código da reserva.
-                    // A venda só é concluída após a confirmação da entrega.
-                    final canConfirmDelivery = paid && qrValidated;
-
-                    final isProcessing = _processingReservations.contains(
-                      reservation.id,
-                    );
-
-                    final statusColor = completed || paid
-                        ? Colors.green
-                        : expired
-                            ? Colors.red
-                            : Colors.amber.shade800;
-
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    reservation.medicineName,
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: statusColor.withValues(
-                                      alpha: 0.12,
-                                    ),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Text(
-                                    label,
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: statusColor,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Text('Código: ${reservation.pickupCode}'),
-                            Text(
-                              'Preço: ${reservation.totalPriceKz.toInt()} Kz',
-                            ),
-                            const SizedBox(height: 2),
-                            if (!expired && !qrValidated && !completed)
-                              const Row(
-                                children: [
-                                  Icon(
-                                    Iconsax.clock,
-                                    size: 16,
-                                    color: _kOrange,
-                                  ),
-                                  SizedBox(width: 6),
-                                  Text('Prazo de levantamento: 2 horas'),
-                                ],
-                              ),
-                            if (!expired) ...[
-                              const Divider(height: 20),
-                              Row(
-                                children: [
-                                  Icon(
-                                    qrValidated
-                                        ? Icons.qr_code_rounded
-                                        : Icons.qr_code_2_rounded,
-                                    size: 17,
-                                    color: qrValidated
-                                        ? Colors.green.shade700
-                                        : Colors.orange.shade800,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    'QR Code: '
-                                    '${qrValidated ? "Validado — código confirmado" : "Pendente"}',
-                                    style: GoogleFonts.plusJakartaSans(
-                                      color: qrValidated
-                                          ? Colors.green.shade700
-                                          : Colors.orange.shade800,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                            if (isProcessing) ...[
-                              const SizedBox(height: 12),
-                              const LinearProgressIndicator(),
-                            ] else if (!completed && !expired && paid) ...[
-                              const SizedBox(height: 12),
-                              SizedBox(
-                                width: double.infinity,
-                                child: FilledButton.icon(
-                                  icon: const Icon(
-                                    Icons.inventory_2_rounded,
-                                  ),
-                                  label: Text(
-                                    canConfirmDelivery
-                                        ? 'Confirmar entrega ao cliente'
-                                        : 'Aguardar validação do QR Code',
-                                  ),
-                                  onPressed: canConfirmDelivery
-                                      ? () => _confirmPhysicalDelivery(
-                                            reservation,
-                                          )
-                                      : null,
-                                ),
-                              ),
-                              if (!canConfirmDelivery) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  'A entrega só pode ser confirmada depois da validação '
-                                  'presencial do QR Code.',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 11,
-                                    color: Colors.grey,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ],
-                        ),
-                      ),
-                    ).cascade(index);
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-
-  // -------------------------------------------------------------------------
   // Receitas
   // -------------------------------------------------------------------------
 
   Widget _buildPrescriptionsTab(PharmacyDashboardState state) {
     if (state.prescriptions.isEmpty) {
       return _buildEmptyState(
-        'Ainda não existem receitas para apresentar.',
+        'A consulta e a revisão de receitas ainda não estão disponíveis nesta versão. Quando necessário, o cliente deve apresentar a receita directamente na farmácia.',
       );
     }
 
@@ -1849,8 +2209,7 @@ class _PharmacyDashboardScreenState
                         builder: (dialogContext) => PrescriptionReviewDialog(
                           prescription: prescription,
                           onReview: (status, notes) {
-                            Navigator.of(dialogContext).pop();
-
+                            // O diálogo fecha-se sozinho.
                             _runOperation(
                               () => ref
                                   .read(
