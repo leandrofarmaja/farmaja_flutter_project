@@ -1,4 +1,3 @@
-
 class ReservationModel {
   final String id;
   final String medicineName;
@@ -223,7 +222,8 @@ class ReservationModel {
     if (value == null) return null;
     if (value is num) return value.toDouble();
 
-    return double.tryParse(value.toString());
+    final normalized = value.toString().trim().replaceAll(',', '.');
+    return double.tryParse(normalized);
   }
 
   static bool _boolValue(dynamic value) {
@@ -250,6 +250,9 @@ class ReservationModel {
     if (value == null) return null;
     if (value is DateTime) return value;
 
-    return DateTime.tryParse(value.toString());
+    final normalized = value.toString().trim();
+    if (normalized.isEmpty) return null;
+
+    return DateTime.tryParse(normalized);
   }
 }
