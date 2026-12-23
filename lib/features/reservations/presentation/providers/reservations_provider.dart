@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -145,12 +144,18 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
         _hasInitializedStatuses = true;
       } else {
-        for (final reservation in reservations) {
-          _knownStatuses.putIfAbsent(
-            reservation.id,
-            () => _normalizeStatus(reservation.status),
-          );
-        }
+        // Sincroniza o mapa com o resultado actual do servidor.
+        // putIfAbsent deixava estados antigos depois de um refresh
+        // ou de um evento Realtime perdido, podendo provocar
+        // notificações incorrectas numa alteração posterior.
+        final currentStatuses = <String, String>{
+          for (final reservation in reservations)
+            reservation.id: _normalizeStatus(reservation.status),
+        };
+
+        _knownStatuses
+          ..clear()
+          ..addAll(currentStatuses);
       }
 
       _updateLoadState(
