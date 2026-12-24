@@ -1,3 +1,4 @@
+
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,8 +52,6 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
     this._notifyStatusChange,
   ) : super([]) {
     if (!_authInitialized) {
-      // A autenticação ainda está a ser resolvida.
-      // Não declarar que o cliente não possui reservas.
       _updateLoadState(
         const ReservationsLoadState(
           isLoading: true,
@@ -84,15 +83,10 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
   bool _refreshRequested = false;
   bool _hasInitializedStatuses = false;
 
-  // Mantém o último estado conhecido de cada reserva.
   final Map<String, String> _knownStatuses = {};
 
   Future<void> fetchReservations() async {
-    // Nunca consultar nem limpar reservas antes de a autenticação
-    // inicial estar resolvida.
-    if (!_authInitialized) {
-      return;
-    }
+    if (!_authInitialized) return;
 
     final userId = _userId;
 
@@ -127,9 +121,6 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
       state = reservations;
 
-      // Na primeira carga, inicializa os estados sem notificar.
-      // Nas cargas seguintes, preserva os estados já detectados
-      // pelo Realtime e regista apenas reservas ainda desconhecidas.
       if (!_hasInitializedStatuses) {
         _knownStatuses
           ..clear()
@@ -144,10 +135,6 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
         _hasInitializedStatuses = true;
       } else {
-        // Sincroniza o mapa com o resultado actual do servidor.
-        // putIfAbsent deixava estados antigos depois de um refresh
-        // ou de um evento Realtime perdido, podendo provocar
-        // notificações incorrectas numa alteração posterior.
         final currentStatuses = <String, String>{
           for (final reservation in reservations)
             reservation.id: _normalizeStatus(reservation.status),
@@ -184,6 +171,32 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
     return status.trim().toLowerCase();
   }
 
+  void _upsertReservation(ReservationModel updatedReservation) {
+    final index = state.indexWhere(
+      (reservation) => reservation.id == updatedReservation.id,
+    );
+
+    if (index == -1) {
+      state = [
+        updatedReservation,
+        ...state,
+      ];
+    } else {
+      final updatedState = [...state];
+      updatedState[index] = updatedReservation;
+      state = updatedState;
+    }
+
+    _knownStatuses[updatedReservation.id] =
+        _normalizeStatus(updatedReservation.status);
+
+    // Se já existir uma consulta em curso, solicita outra leitura
+    // para impedir que uma resposta anterior substitua estes dados.
+    if (_isFetching) {
+      _refreshRequested = true;
+    }
+  }
+
   void _handleReservationStatusChange(
     PostgresChangePayload payload,
   ) {
@@ -207,16 +220,12 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
     final previousStatus = _knownStatuses[reservationId];
 
-    // Não notifica reservas que não pertenciam ao histórico
-    // inicial ou cujo estado anterior ainda é desconhecido.
     if (previousStatus == null) return;
 
     final newStatus = _normalizeStatus(newStatusValue);
 
     if (previousStatus == newStatus) return;
 
-    // Actualiza imediatamente o registo interno para impedir
-    // notificações duplicadas do mesmo evento.
     _knownStatuses[reservationId] = newStatus;
 
     ReservationModel? reservation;
@@ -267,7 +276,6 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
             _handleReservationStatusChange(payload);
 
-            // Mantém o histórico sincronizado com o Supabase.
             unawaited(fetchReservations());
           },
         )
@@ -307,13 +315,7 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
 
     if (!mounted) return newReservation;
 
-    _knownStatuses[newReservation.id] =
-        _normalizeStatus(newReservation.status);
-
-    state = [
-      newReservation,
-      ...state.where((item) => item.id != newReservation.id),
-    ];
+    _upsertReservation(newReservation);
 
     return newReservation;
   }
@@ -329,21 +331,24 @@ class ReservationsNotifier extends StateNotifier<List<ReservationModel>> {
       );
     }
 
+    if (reservationId.trim().isEmpty) {
+      throw Exception('O identificador da reserva é inválido.');
+    }
+
     final updatedReservation =
         await _dbService.clienteConfirmarPagamento(
       reservationId: reservationId,
     );
 
+    if (updatedReservation.id != reservationId) {
+      throw Exception(
+        'A confirmação foi devolvida para uma reserva diferente.',
+      );
+    }
+
     if (!mounted) return updatedReservation;
 
-    _knownStatuses[reservationId] =
-        _normalizeStatus(updatedReservation.status);
-
-    state = state.map((reservation) {
-      return reservation.id == reservationId
-          ? updatedReservation
-          : reservation;
-    }).toList();
+    _upsertReservation(updatedReservation);
 
     return updatedReservation;
   }
@@ -392,9 +397,6 @@ final reservationsProvider =
   (ref) {
     final dbService = ref.watch(supabaseDatabaseServiceProvider);
 
-    // Observar apenas o ID e a conclusão da inicialização.
-    // Alterações de isLoading durante login ou outras operações
-    // não devem reconstruir desnecessariamente este provider.
     final userId = ref.watch(
       authProvider.select((authState) => authState.user?.id),
     );
