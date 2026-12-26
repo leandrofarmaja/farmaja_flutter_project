@@ -1,4 +1,3 @@
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -289,16 +288,13 @@ class AdminSubscriptionNotifier
         row['farmacia_confirmou_pagamento_em'] != null;
   }
 
-  // Conta apenas reservas expiradas sem confirmação bilateral.
+  // Conta todas as reservas com estado Expirada.
+  // As confirmações não alteram o estado histórico da reserva.
   Future<int> _getExpiredReservationsCount() async {
     final count = await _dbService.client
         .from('reservas')
         .count(CountOption.exact)
-        .eq('status', 'Expirada')
-        .or(
-          'cliente_confirmou_pagamento_em.is.null,'
-          'farmacia_confirmou_pagamento_em.is.null',
-        );
+        .eq('status', 'Expirada');
 
     return count;
   }
@@ -330,8 +326,9 @@ class AdminSubscriptionNotifier
           _PharmacySalesAccumulator.new,
         );
 
-        final isPaid = _hasBilateralPayment(row);
         final status = row['status']?.toString();
+        final isCompleted = status == 'Levantada';
+        final isPaid = isCompleted && _hasBilateralPayment(row);
 
         if (isPaid) {
           summary.paidReservations++;
@@ -450,7 +447,7 @@ class AdminSubscriptionNotifier
       final rows = await _dbService.client
           .from('reservas')
           .select(
-            'criado_em, preco_kwanza, '
+            'criado_em, status, preco_kwanza, '
             'cliente_confirmou_pagamento_em, '
             'farmacia_confirmou_pagamento_em',
           )
@@ -477,7 +474,11 @@ class AdminSubscriptionNotifier
           }
         }
 
-        if (!_hasBilateralPayment(row)) continue;
+        // Só contabiliza vendas após levantamento e confirmação bilateral.
+        if (row['status']?.toString() != 'Levantada' ||
+            !_hasBilateralPayment(row)) {
+          continue;
+        }
 
         final clientConfirmation =
             _parseDate(row['cliente_confirmou_pagamento_em']);
