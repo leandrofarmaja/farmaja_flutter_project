@@ -1,796 +1,1312 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/services/supabase_database_service.dart';
+import '../../../../core/services/pharmacy_notification_service.dart';
+import '../../../../core/services/reservation_sound_service.dart';
+import '../../../medicines/domain/medicine_model.dart';
 import '../../../pharmacies/domain/pharmacy_model.dart';
 import '../../../pharmacies/domain/pharmacy_payment_model.dart';
+import '../../../reservations/domain/reservation_model.dart';
+import '../../../prescriptions/domain/prescription_model.dart';
 
-class PharmacySalesSummary {
-  final String pharmacyId;
-  final int paidReservations;
-  final int expiredReservations;
-  final int pendingReservations;
-  final double confirmedValueKz;
-
-  const PharmacySalesSummary({
-    required this.pharmacyId,
-    this.paidReservations = 0,
-    this.expiredReservations = 0,
-    this.pendingReservations = 0,
-    required this.confirmedValueKz,
-  });
-
-  int get confirmedSales => paidReservations;
-}
-
-class PopularMedicineSummary {
-  final String medicineId;
-  final String medicineName;
-  final int reservationCount;
-
-  const PopularMedicineSummary({
-    required this.medicineId,
-    required this.medicineName,
-    required this.reservationCount,
-  });
-}
-
-class PlatformPeriodSummary {
-  final int reservations;
-  final int confirmedSales;
-  final double confirmedSalesValueKz;
-
-  const PlatformPeriodSummary({
-    this.reservations = 0,
-    this.confirmedSales = 0,
-    this.confirmedSalesValueKz = 0,
-  });
-}
-
-class AdminSubscriptionState {
-  final List<PharmacyModel> pharmacies;
+class PharmacyDashboardState {
+  final List<MedicineModel> medicines;
+  final List<ReservationModel> reservations;
+  final List<PrescriptionModel> prescriptions;
   final List<PharmacyPaymentModel> payments;
-  final Map<String, dynamic> indicators;
-  final Map<String, PharmacySalesSummary> salesByPharmacy;
-  final List<PopularMedicineSummary> popularMedicines;
-  final Map<String, PlatformPeriodSummary> periodicStats;
-  final int? expiredReservationsCount;
+  final PharmacyModel? pharmacyDetails;
   final bool isLoading;
   final String? error;
-  final String? salesError;
-  final String? expiredReservationsError;
-  final String? popularMedicinesError;
-  final String? periodicStatsError;
+  final String? activePharmacyName;
+  final int unreadReservationsCount;
+  final bool reservationsLoadFailed;
 
-  AdminSubscriptionState({
-    this.pharmacies = const [],
+  PharmacyDashboardState({
+    this.medicines = const [],
+    this.reservations = const [],
+    this.prescriptions = const [],
     this.payments = const [],
-    this.indicators = const {},
-    this.salesByPharmacy = const {},
-    this.popularMedicines = const [],
-    this.periodicStats = const {},
-    this.expiredReservationsCount,
+    this.pharmacyDetails,
     this.isLoading = false,
     this.error,
-    this.salesError,
-    this.expiredReservationsError,
-    this.popularMedicinesError,
-    this.periodicStatsError,
+    this.activePharmacyName,
+    this.unreadReservationsCount = 0,
+    this.reservationsLoadFailed = false,
   });
 
-  AdminSubscriptionState copyWith({
-    List<PharmacyModel>? pharmacies,
+  PharmacyDashboardState copyWith({
+    List<MedicineModel>? medicines,
+    List<ReservationModel>? reservations,
+    List<PrescriptionModel>? prescriptions,
     List<PharmacyPaymentModel>? payments,
-    Map<String, dynamic>? indicators,
-    Map<String, PharmacySalesSummary>? salesByPharmacy,
-    List<PopularMedicineSummary>? popularMedicines,
-    Map<String, PlatformPeriodSummary>? periodicStats,
-    int? expiredReservationsCount,
+    PharmacyModel? pharmacyDetails,
     bool? isLoading,
     String? error,
-    String? salesError,
-    String? expiredReservationsError,
-    String? popularMedicinesError,
-    String? periodicStatsError,
     bool clearError = false,
-    bool clearSalesError = false,
-    bool clearExpiredReservationsError = false,
-    bool clearExpiredReservationsCount = false,
-    bool clearPopularMedicinesError = false,
-    bool clearPeriodicStatsError = false,
+    String? activePharmacyName,
+    int? unreadReservationsCount,
+    bool? reservationsLoadFailed,
   }) {
-    return AdminSubscriptionState(
-      pharmacies: pharmacies ?? this.pharmacies,
+    return PharmacyDashboardState(
+      medicines: medicines ?? this.medicines,
+      reservations: reservations ?? this.reservations,
+      prescriptions: prescriptions ?? this.prescriptions,
       payments: payments ?? this.payments,
-      indicators: indicators ?? this.indicators,
-      salesByPharmacy: salesByPharmacy ?? this.salesByPharmacy,
-      popularMedicines: popularMedicines ?? this.popularMedicines,
-      periodicStats: periodicStats ?? this.periodicStats,
-      expiredReservationsCount: clearExpiredReservationsCount
-          ? null
-          : expiredReservationsCount ?? this.expiredReservationsCount,
+      pharmacyDetails: pharmacyDetails ?? this.pharmacyDetails,
       isLoading: isLoading ?? this.isLoading,
-      error: clearError ? null : (error ?? this.error),
-      salesError: clearSalesError ? null : (salesError ?? this.salesError),
-      expiredReservationsError: clearExpiredReservationsError
-          ? null
-          : expiredReservationsError ?? this.expiredReservationsError,
-      popularMedicinesError: clearPopularMedicinesError
-          ? null
-          : popularMedicinesError ?? this.popularMedicinesError,
-      periodicStatsError: clearPeriodicStatsError
-          ? null
-          : periodicStatsError ?? this.periodicStatsError,
+      error: clearError ? null : error ?? this.error,
+      activePharmacyName: activePharmacyName ?? this.activePharmacyName,
+      unreadReservationsCount:
+          unreadReservationsCount ?? this.unreadReservationsCount,
+      reservationsLoadFailed:
+          reservationsLoadFailed ?? this.reservationsLoadFailed,
     );
   }
 
-  int get totalPharmacies => _indicatorInt(
-        'total_farmacias',
-        fallback: pharmacies.length,
-      );
+  bool get isBlockedOrExpired =>
+      pharmacyDetails?.isBlockedOrExpired ?? false;
 
-  int get totalCustomers => _indicatorInt('total_clientes');
+  bool get isTrialActive => pharmacyDetails?.isTrialActive ?? false;
 
-  int get totalReservations => _indicatorInt('total_reservas');
+  int get daysLeftInTrial => pharmacyDetails?.daysLeftInTrial ?? 0;
 
-  int get customersWithConfirmedPayment =>
-      _indicatorInt('clientes_com_pagamento_confirmado');
+  int get daysUntilPaymentDue => pharmacyDetails?.daysUntilPaymentDue ?? 0;
 
-  int get confirmedPaymentsCount => totalConfirmedSales;
-
-  double get confirmedPaymentsValue => totalConfirmedSalesValue;
-
-  int get totalConfirmedSales => salesByPharmacy.values.fold(
-        0,
-        (total, item) => total + item.paidReservations,
-      );
-
-  double get totalConfirmedSalesValue => salesByPharmacy.values.fold(
-        0.0,
-        (total, item) => total + item.confirmedValueKz,
-      );
-
-  int get pendingReservationsCount => salesByPharmacy.values.fold(
-        0,
-        (total, item) => total + item.pendingReservations,
-      );
-
-  int get totalExpiredReservations =>
-      expiredReservationsCount ??
-      salesByPharmacy.values.fold(
-        0,
-        (total, item) => total + item.expiredReservations,
-      );
-
-  PharmacySalesSummary salesForPharmacy(String pharmacyId) {
-    return salesByPharmacy[pharmacyId] ??
-        PharmacySalesSummary(
-          pharmacyId: pharmacyId,
-          confirmedValueKz: 0,
-        );
+  /// Venda concluída: pagamento confirmado pelas duas partes
+  /// e reserva levantada.
+  bool _isPaymentConfirmed(ReservationModel reservation) {
+    return reservation.clienteConfirmouPagamentoEm != null &&
+        reservation.farmaciaConfirmouPagamentoEm != null;
   }
 
-  PopularMedicineSummary? get mostPopularMedicine =>
-      popularMedicines.isEmpty ? null : popularMedicines.first;
-
-  PlatformPeriodSummary get dailyStats =>
-      periodicStats['daily'] ?? const PlatformPeriodSummary();
-
-  PlatformPeriodSummary get weeklyStats =>
-      periodicStats['weekly'] ?? const PlatformPeriodSummary();
-
-  PlatformPeriodSummary get monthlyStats =>
-      periodicStats['monthly'] ?? const PlatformPeriodSummary();
-
-  int get activeCount => _indicatorInt(
-        'farmacias_activas',
-        fallback: pharmacies
-            .where((p) => p.subscriptionStatus == 'active')
-            .length,
-      );
-
-  int get trialCount => _indicatorInt(
-        'farmacias_trial',
-        fallback: pharmacies
-            .where((p) => p.subscriptionStatus == 'trial')
-            .length,
-      );
-
-  int get expiredCount => _indicatorInt(
-        'farmacias_expiradas',
-        fallback: pharmacies
-            .where((p) => p.subscriptionStatus == 'expired')
-            .length,
-      );
-
-  int get blockedCount => _indicatorInt(
-        'farmacias_bloqueadas',
-        fallback: pharmacies
-            .where((p) => p.subscriptionStatus == 'blocked')
-            .length,
-      );
-
-  int get pendingPaymentsCount =>
-      payments.where((p) => p.status == 'pending').length;
-
-  int _indicatorInt(String key, {int fallback = 0}) {
-    final value = indicators[key];
-
-    if (value is num) return value.toInt();
-
-    return int.tryParse(value?.toString() ?? '') ?? fallback;
+  bool _isCompleted(ReservationModel reservation) {
+    return _isPaymentConfirmed(reservation) &&
+        reservation.status.trim().toLowerCase() == 'levantada';
   }
+
+  bool _isActive(ReservationModel reservation) {
+    final status = reservation.status.trim().toLowerCase();
+
+    return status == 'active' ||
+        status == 'pending' ||
+        status == 'aguardando confirmação' ||
+        status == 'aguardando confirmacao' ||
+        status == 'pago';
+  }
+
+  double get totalRevenue => reservations
+      .where(_isCompleted)
+      .fold(0.0, (sum, r) => sum + r.totalPriceKz);
+
+  int get completedReservationsCount =>
+      reservations.where(_isCompleted).length;
+
+  int get activeReservationsCount =>
+      reservations.where(_isActive).length;
+
+  int get pendingPrescriptionsCount =>
+      prescriptions.where((p) => p.status.toLowerCase() == 'pending').length;
+
+  int get totalStockItems =>
+      medicines.fold(0, (sum, m) => sum + m.stockQuantity);
 }
 
-class _PharmacySalesAccumulator {
-  int paidReservations = 0;
-  int expiredReservations = 0;
-  int pendingReservations = 0;
-  double confirmedValueKz = 0;
-
-  PharmacySalesSummary toSummary(String pharmacyId) {
-    return PharmacySalesSummary(
-      pharmacyId: pharmacyId,
-      paidReservations: paidReservations,
-      expiredReservations: expiredReservations,
-      pendingReservations: pendingReservations,
-      confirmedValueKz: confirmedValueKz,
-    );
-  }
-}
-
-class AdminSubscriptionNotifier
-    extends StateNotifier<AdminSubscriptionState> {
+class PharmacyDashboardNotifier
+    extends StateNotifier<PharmacyDashboardState> {
   final SupabaseDatabaseService _dbService;
+  final PharmacyNotificationService _notificationService;
 
-  static const int _salesPageSize = 500;
+  final ReservationSoundService _reservationSoundService =
+      const ReservationSoundService();
 
-  AdminSubscriptionNotifier(this._dbService)
-      : super(AdminSubscriptionState(isLoading: true)) {
-    loadAdminData();
+  final Set<String> _playedReservationNotifications = {};
+
+  static const Duration _saveTimeout = Duration(seconds: 25);
+
+  RealtimeChannel? _notificationChannel;
+  RealtimeChannel? _reservationChannel;
+
+  // O Realtime é a via principal. A consulta periódica funciona como
+  // salvaguarda quando a ligação Realtime ou as permissões de eventos
+  // não entregam uma alteração ao dispositivo.
+  static const Duration _reservationPollingInterval =
+      Duration(seconds: 15);
+  Timer? _reservationPollingTimer;
+  String? _reservationPollingPharmacyId;
+
+  String? _subscribedPharmacyId;
+  String? _subscribedReservationsPharmacyId;
+
+  bool _refreshingReservations = false;
+  bool _reservationRefreshRequested = false;
+
+  // Só a consulta de reservas mais recente pode actualizar o estado.
+  int _reservationRequestId = 0;
+
+  // Serializa leituras iniciadas pelo carregamento geral e pelo Realtime.
+  // Evita consultas concorrentes e permite que o pedido mais recente
+  // prevaleça sem perder eventos recebidos durante uma leitura.
+  Future<void> _reservationReadQueue = Future<void>.value();
+  Future<void>? _dashboardLoadFuture;
+
+  // Garante que pedidos de actualização durante um carregamento
+  // sejam executados depois de terminar o carregamento actual.
+  bool _dashboardRefreshRequested = false;
+  bool _dashboardRefreshSilent = true;
+
+  // Impede que respostas antigas do contador substituam as mais recentes.
+  int _unreadCountRequestId = 0;
+
+  PharmacyDashboardNotifier(this._dbService)
+      : _notificationService = PharmacyNotificationService(_dbService),
+        super(PharmacyDashboardState(isLoading: true)) {
+    loadDashboardData();
   }
 
-  Future<void> loadAdminData() async {
-    await _reloadAdminData();
-  }
+  /// Carrega o painel.
+  ///
+  /// Se já existir um carregamento, regista um novo pedido
+  /// para ser executado assim que o actual terminar.
+  ///
+  /// Com [silent] = true mantém o conteúdo visível.
+  Future<void> loadDashboardData({bool silent = false}) async {
+    if (!mounted) return;
 
-  Map<String, dynamic> _parseIndicators(dynamic result) {
-    if (result is Map) {
-      return Map<String, dynamic>.from(result);
+    final currentLoad = _dashboardLoadFuture;
+
+    if (currentLoad != null) {
+      _dashboardRefreshRequested = true;
+      _dashboardRefreshSilent =
+          _dashboardRefreshSilent && silent;
+
+      await currentLoad;
+
+      if (!mounted) return;
+
+      final pendingLoad = _dashboardLoadFuture;
+
+      if (pendingLoad != null && !identical(pendingLoad, currentLoad)) {
+        await pendingLoad;
+      }
+
+      return;
     }
 
-    if (result is List && result.length == 1 && result.first is Map) {
-      return Map<String, dynamic>.from(result.first as Map);
+    final completer = Completer<void>();
+    _dashboardLoadFuture = completer.future;
+
+    var nextSilent = silent;
+
+    try {
+      do {
+        _dashboardRefreshRequested = false;
+        _dashboardRefreshSilent = true;
+
+        await _loadDashboardDataInternal(silent: nextSilent);
+
+        if (!mounted) return;
+
+        nextSilent = _dashboardRefreshSilent;
+      } while (_dashboardRefreshRequested && mounted);
+    } finally {
+      _dashboardLoadFuture = null;
+
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
     }
-
-    throw Exception(
-      'O Supabase devolveu um formato inesperado para os indicadores.',
-    );
   }
 
-  DateTime? _parseDate(dynamic value) {
-    if (value == null) return null;
+  Future<List<ReservationModel>> _readReservationsForPharmacy(
+    String pharmacyId,
+  ) async {
+    final previousRead = _reservationReadQueue;
+    final completer = Completer<void>();
+    _reservationReadQueue = completer.future;
 
-    final text = value.toString().trim();
-    if (text.isEmpty) return null;
+    try {
+      await previousRead;
 
-    return DateTime.tryParse(text)?.toLocal();
+      final reservations =
+          await _dbService.getAllReservationsForPharmacy();
+
+      return reservations
+          .where((reservation) => reservation.pharmacyId == pharmacyId)
+          .toList();
+    } finally {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    }
   }
 
-  double _parsePrice(dynamic value) {
-    if (value is num) return value.toDouble();
+  Future<void> _loadDashboardDataInternal({bool silent = false}) async {
+    if (!mounted) return;
 
-    return double.tryParse(value?.toString() ?? '') ?? 0.0;
-  }
+    state = silent
+        ? state.copyWith(clearError: true)
+        : state.copyWith(isLoading: true, clearError: true);
 
-  bool _hasBilateralPayment(Map<String, dynamic> row) {
-    return row['cliente_confirmou_pagamento_em'] != null &&
-        row['farmacia_confirmou_pagamento_em'] != null;
-  }
+    try {
+      final pharmacy = await _dbService.getOwnedPharmacy();
 
-  // Conta todas as reservas com estado Expirada.
-  // As confirmações não alteram o estado histórico da reserva.
-  Future<int> _getExpiredReservationsCount() async {
-    final count = await _dbService.client
-        .from('reservas')
-        .count(CountOption.exact)
-        .eq('status', 'Expirada');
+      if (!mounted) return;
 
-    return count;
-  }
+      if (pharmacy == null) {
+        await _removeNotificationSubscription();
+        await _removeReservationSubscription();
 
-  Future<Map<String, PharmacySalesSummary>>
-      _getConfirmedSalesByPharmacy() async {
-    final grouped = <String, _PharmacySalesAccumulator>{};
+        if (!mounted) return;
 
-    var offset = 0;
-
-    while (true) {
-      final rows = await _dbService.client
-          .from('reservas')
-          .select(
-            'farmacia_id, status, preco_kwanza, '
-            'cliente_confirmou_pagamento_em, '
-            'farmacia_confirmou_pagamento_em',
-          )
-          .order('criado_em', ascending: true)
-          .range(offset, offset + _salesPageSize - 1);
-
-      for (final row in rows) {
-        final pharmacyId = row['farmacia_id']?.toString().trim() ?? '';
-
-        if (pharmacyId.isEmpty) continue;
-
-        final summary = grouped.putIfAbsent(
-          pharmacyId,
-          _PharmacySalesAccumulator.new,
+        state = PharmacyDashboardState(
+          isLoading: false,
+          error: 'Esta conta não tem uma farmácia associada. '
+              'Confirma o registo e a associação da conta no Supabase.',
         );
+        return;
+      }
 
-        final status = row['status']?.toString();
-        final isCompleted = status == 'Levantada';
-        final isPaid = isCompleted && _hasBilateralPayment(row);
+      // Publica imediatamente a farmácia activa para que a subscrição
+      // Realtime seja iniciada antes das consultas mais demoradas.
+      final isSamePharmacy =
+          state.pharmacyDetails?.id == pharmacy.id;
 
-        if (isPaid) {
-          summary.paidReservations++;
-          summary.confirmedValueKz += _parsePrice(row['preco_kwanza']);
-        } else if (status == 'Expirada') {
-          summary.expiredReservations++;
-        } else if (status == 'Aguardando confirmação') {
-          summary.pendingReservations++;
+      state = state.copyWith(
+        pharmacyDetails: pharmacy,
+        activePharmacyName: pharmacy.name,
+        medicines: isSamePharmacy ? null : [],
+        reservations: isSamePharmacy ? null : [],
+        prescriptions: isSamePharmacy ? null : [],
+        payments: isSamePharmacy ? null : [],
+        unreadReservationsCount: isSamePharmacy ? null : 0,
+        reservationsLoadFailed: isSamePharmacy ? null : false,
+      );
+
+      await _configureReservationSubscription(pharmacy.id);
+
+      if (!mounted) return;
+
+      // Ficam a null se a consulta falhar.
+      List<MedicineModel>? medicines;
+      List<ReservationModel>? reservations;
+      List<PrescriptionModel>? prescriptions;
+
+      String? loadingError;
+
+      try {
+        medicines = await _dbService.getMedicines(
+          pharmacyId: pharmacy.id,
+        );
+      } catch (e) {
+        loadingError = 'Não foi possível carregar os medicamentos: $e';
+      }
+
+      final reservationRequestId = ++_reservationRequestId;
+
+      try {
+        reservations = await _readReservationsForPharmacy(pharmacy.id);
+      } catch (e) {
+        if (reservationRequestId == _reservationRequestId) {
+          loadingError =
+              '${loadingError == null ? '' : '$loadingError\n'}'
+              'Não foi possível carregar as reservas: $e';
         }
       }
 
-      if (rows.length < _salesPageSize) break;
-
-      offset += _salesPageSize;
-    }
-
-    return {
-      for (final entry in grouped.entries)
-        entry.key: entry.value.toSummary(entry.key),
-    };
-  }
-
-  Future<List<PopularMedicineSummary>>
-      _getMostPopularMedicines() async {
-    final groupedMedicines = <String, PopularMedicineSummary>{};
-
-    var offset = 0;
-
-    while (true) {
-      final rows = await _dbService.client
-          .from('reservas')
-          .select('medicamento_id, medicamentos(nome_medicamento)')
-          .not('medicamento_id', 'is', null)
-          .order('criado_em', ascending: true)
-          .range(offset, offset + _salesPageSize - 1);
-
-      for (final row in rows) {
-        final medicineId =
-            row['medicamento_id']?.toString().trim() ?? '';
-
-        if (medicineId.isEmpty) continue;
-
-        final relation = row['medicamentos'];
-        String medicineName = 'Medicamento sem nome';
-
-        if (relation is Map) {
-          medicineName =
-              relation['nome_medicamento']?.toString().trim() ??
-                  medicineName;
-        } else if (relation is List && relation.isNotEmpty) {
-          final first = relation.first;
-
-          if (first is Map) {
-            medicineName =
-                first['nome_medicamento']?.toString().trim() ??
-                    medicineName;
-          }
-        }
-
-        if (medicineName.isEmpty) {
-          medicineName = 'Medicamento sem nome';
-        }
-
-        final previous = groupedMedicines[medicineId];
-
-        groupedMedicines[medicineId] = PopularMedicineSummary(
-          medicineId: medicineId,
-          medicineName: medicineName,
-          reservationCount: (previous?.reservationCount ?? 0) + 1,
-        );
+      try {
+        prescriptions = await _dbService.getPrescriptionsForPharmacy();
+      } on UnsupportedError {
+        // Fica a null: mantém as receitas desta farmácia.
+      } catch (e) {
+        loadingError =
+            '${loadingError == null ? '' : '$loadingError\n'}'
+            'Não foi possível carregar as receitas: $e';
       }
 
-      if (rows.length < _salesPageSize) break;
+      if (!mounted) return;
 
-      offset += _salesPageSize;
+      final reservationRequestIsCurrent =
+          reservationRequestId == _reservationRequestId;
+
+      // Verificado no momento da escrita: se uma consulta falhar,
+      // só se mantêm dados desta mesma farmácia.
+      final currentPharmacyIsSame =
+          state.pharmacyDetails?.id == pharmacy.id;
+
+      state = state.copyWith(
+        pharmacyDetails: pharmacy,
+        activePharmacyName: pharmacy.name,
+        medicines: medicines ?? (currentPharmacyIsSame ? state.medicines : []),
+        reservations: reservationRequestIsCurrent && reservations != null
+            ? reservations
+            : (currentPharmacyIsSame ? state.reservations : []),
+        prescriptions:
+            prescriptions ?? (currentPharmacyIsSame ? state.prescriptions : []),
+        payments: currentPharmacyIsSame ? state.payments : [],
+        reservationsLoadFailed: reservationRequestIsCurrent
+            ? reservations == null
+            : state.reservationsLoadFailed,
+        isLoading: false,
+        error: loadingError,
+        clearError: loadingError == null,
+      );
+
+      await _configureNotificationSubscription(pharmacy.id);
+    } catch (e) {
+      if (!mounted) return;
+
+      state = state.copyWith(
+        isLoading: false,
+        error: 'Erro ao carregar o painel da farmácia: $e',
+      );
+    }
+  }
+
+  Future<void> _configureReservationSubscription(
+    String pharmacyId,
+  ) async {
+    if (!mounted) return;
+    if (state.pharmacyDetails?.id != pharmacyId) return;
+
+    // Mantém uma sincronização de segurança mesmo quando o canal já existe
+    // ou quando o servidor não entrega eventos Realtime.
+    _startReservationPolling(pharmacyId);
+
+    if (_subscribedReservationsPharmacyId == pharmacyId &&
+        _reservationChannel != null) {
+      return;
     }
 
-    final result = groupedMedicines.values.toList();
+    await _removeReservationChannelOnly();
 
-    result.sort((a, b) {
-      final countComparison =
-          b.reservationCount.compareTo(a.reservationCount);
+    if (!mounted) return;
+    if (state.pharmacyDetails?.id != pharmacyId) return;
 
-      if (countComparison != 0) return countComparison;
+    try {
+      if (state.pharmacyDetails?.id != pharmacyId) return;
 
-      return a.medicineName.toLowerCase().compareTo(
-            b.medicineName.toLowerCase(),
+      final channel = _dbService.client
+          .channel('farclik-reservations-$pharmacyId')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'reservas',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'farmacia_id',
+              value: pharmacyId,
+            ),
+            callback: (PostgresChangePayload payload) {
+              if (!mounted) return;
+              if (state.pharmacyDetails?.id != pharmacyId) return;
+
+              unawaited(_refreshPharmacyReservations(pharmacyId));
+            },
           );
-    });
 
-    return result;
+      _reservationChannel = channel;
+      _subscribedReservationsPharmacyId = pharmacyId;
+
+      channel.subscribe((
+        RealtimeSubscribeStatus status, [
+        Object? error,
+      ]) {
+        // Ignora notificações tardias de um canal que já foi substituído.
+        if (!mounted || !identical(_reservationChannel, channel)) return;
+        if (state.pharmacyDetails?.id != pharmacyId) return;
+
+        if (status == RealtimeSubscribeStatus.subscribed) {
+          // Faz uma leitura de reconciliação assim que o servidor confirma
+          // a subscrição, evitando depender apenas de eventos futuros.
+          unawaited(_refreshPharmacyReservations(pharmacyId));
+          return;
+        }
+
+        if (status == RealtimeSubscribeStatus.channelError ||
+            status == RealtimeSubscribeStatus.timedOut ||
+            status == RealtimeSubscribeStatus.closed) {
+          _reservationChannel = null;
+          _subscribedReservationsPharmacyId = null;
+
+          state = state.copyWith(
+            error: 'A ligação em tempo real das reservas foi interrompida. '
+                'As reservas serão novamente sincronizadas quando o painel '
+                'voltar a carregar.'
+                '${error == null ? '' : ' Detalhe: $error'}',
+          );
+
+          // Liberta o canal com falha. Não cria ciclos de reconexão
+          // automáticos que possam duplicar subscrições.
+          unawaited(_dbService.client.removeChannel(channel));
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      _reservationChannel = null;
+      _subscribedReservationsPharmacyId = null;
+
+      state = state.copyWith(
+        error: 'Não foi possível activar a actualização em tempo real '
+            'das reservas: $e',
+      );
+    }
   }
 
-  Future<Map<String, PlatformPeriodSummary>>
-      _getPeriodicPlatformStats() async {
-    final now = DateTime.now();
-    final todayStart = DateTime(now.year, now.month, now.day);
-    final weekStart = todayStart.subtract(const Duration(days: 6));
-    final monthStart = DateTime(now.year, now.month, 1);
+  Future<void> _refreshPharmacyReservations(
+    String pharmacyId,
+  ) async {
+    if (!mounted) return;
+    if (state.pharmacyDetails?.id != pharmacyId) return;
 
-    var dailyReservations = 0;
-    var weeklyReservations = 0;
-    var monthlyReservations = 0;
+    if (_refreshingReservations) {
+      _reservationRefreshRequested = true;
+      return;
+    }
 
-    var dailySales = 0;
-    var weeklySales = 0;
-    var monthlySales = 0;
+    _refreshingReservations = true;
 
-    var dailySalesValue = 0.0;
-    var weeklySalesValue = 0.0;
-    var monthlySalesValue = 0.0;
+    try {
+      do {
+        _reservationRefreshRequested = false;
 
-    var offset = 0;
+        final requestId = ++_reservationRequestId;
 
-    while (true) {
-      final rows = await _dbService.client
-          .from('reservas')
-          .select(
-            'criado_em, status, preco_kwanza, '
-            'cliente_confirmou_pagamento_em, '
-            'farmacia_confirmou_pagamento_em',
+        // O try fica dentro do ciclo: uma falha não descarta
+        // um pedido que tenha chegado entretanto.
+        try {
+          final reservations =
+              await _readReservationsForPharmacy(pharmacyId);
+
+          if (!mounted) return;
+          if (state.pharmacyDetails?.id != pharmacyId) return;
+          if (requestId != _reservationRequestId) continue;
+
+          state = state.copyWith(
+            reservations: reservations,
+            reservationsLoadFailed: false,
+          );
+        } catch (e) {
+          if (!mounted) return;
+          if (state.pharmacyDetails?.id != pharmacyId) return;
+
+          if (requestId == _reservationRequestId) {
+            state = state.copyWith(
+              error: 'Não foi possível actualizar as reservas '
+                  'em tempo real: $e',
+              reservationsLoadFailed: true,
+            );
+          }
+        }
+      } while (_reservationRefreshRequested && mounted);
+    } finally {
+      _refreshingReservations = false;
+    }
+  }
+
+  void _startReservationPolling(String pharmacyId) {
+    if (!mounted || pharmacyId.isEmpty) return;
+
+    if (_reservationPollingTimer != null &&
+        _reservationPollingPharmacyId == pharmacyId) {
+      return;
+    }
+
+    _reservationPollingTimer?.cancel();
+    _reservationPollingPharmacyId = pharmacyId;
+
+    _reservationPollingTimer = Timer.periodic(
+      _reservationPollingInterval,
+      (_) {
+        if (!mounted) return;
+        if (state.pharmacyDetails?.id != pharmacyId) return;
+
+        // O método controla pedidos sobrepostos e repete a leitura caso
+        // chegue outro evento enquanto a consulta anterior está em curso.
+        unawaited(_refreshPharmacyReservations(pharmacyId));
+      },
+    );
+  }
+
+  Future<void> _removeReservationChannelOnly() async {
+    final channel = _reservationChannel;
+
+    _reservationChannel = null;
+    _subscribedReservationsPharmacyId = null;
+
+    if (channel != null) {
+      await _dbService.client.removeChannel(channel);
+    }
+  }
+
+  Future<void> _removeReservationSubscription() async {
+    _reservationPollingTimer?.cancel();
+    _reservationPollingTimer = null;
+    _reservationPollingPharmacyId = null;
+
+    await _removeReservationChannelOnly();
+  }
+
+  Future<void> _configureNotificationSubscription(
+    String pharmacyId,
+  ) async {
+    if (!mounted) return;
+
+    if (_subscribedPharmacyId == pharmacyId &&
+        _notificationChannel != null) {
+      await _refreshUnreadCount(pharmacyId);
+      return;
+    }
+
+    await _removeNotificationSubscription();
+
+    if (!mounted) return;
+
+    try {
+      if (state.pharmacyDetails?.id != pharmacyId) return;
+
+      final channel = _notificationService.subscribeToNewNotifications(
+        pharmacyId: pharmacyId,
+        onInsert: (PostgresChangePayload payload) {
+          if (!mounted) return;
+          if (state.pharmacyDetails?.id != pharmacyId) return;
+
+          final record = payload.newRecord;
+          if (record.isEmpty) return;
+
+          final notificationKey = record['id']?.toString();
+
+          if (notificationKey != null &&
+              notificationKey.isNotEmpty &&
+              _playedReservationNotifications.add(notificationKey)) {
+            unawaited(
+              _reservationSoundService.playNewReservation(),
+            );
+          }
+
+          unawaited(_refreshUnreadCount(pharmacyId));
+        },
+      );
+
+      _notificationChannel = channel;
+      _subscribedPharmacyId = pharmacyId;
+
+      if (!mounted) return;
+
+      if (state.pharmacyDetails?.id != pharmacyId) {
+        await _removeNotificationSubscription();
+        return;
+      }
+
+      await _refreshUnreadCount(pharmacyId);
+    } catch (e) {
+      await _removeNotificationSubscription();
+
+      if (!mounted) return;
+
+      state = state.copyWith(
+        error: 'Não foi possível activar as notificações '
+            'de novas reservas: $e',
+      );
+    }
+  }
+
+  Future<void> _refreshUnreadCount(String pharmacyId) async {
+    final requestId = ++_unreadCountRequestId;
+
+    try {
+      final count =
+          await _notificationService.getUnreadCount(pharmacyId);
+
+      if (!mounted) return;
+      if (requestId != _unreadCountRequestId) return;
+      if (state.pharmacyDetails?.id != pharmacyId) return;
+
+      state = state.copyWith(
+        unreadReservationsCount: count,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      if (requestId != _unreadCountRequestId) return;
+      if (state.pharmacyDetails?.id != pharmacyId) return;
+
+      state = state.copyWith(
+        error:
+            'Não foi possível actualizar o contador de reservas: $e',
+      );
+    }
+  }
+
+  Future<void> markReservationNotificationsAsRead() async {
+    final pharmacy = state.pharmacyDetails;
+
+    if (pharmacy == null) return;
+
+    try {
+      await _notificationService.markAsRead(pharmacy.id);
+
+      if (!mounted) return;
+
+      await _refreshUnreadCount(pharmacy.id);
+    } catch (e) {
+      if (!mounted) return;
+
+      state = state.copyWith(
+        error:
+            'Não foi possível marcar as notificações como lidas: $e',
+      );
+    }
+  }
+
+  Future<void> _removeNotificationSubscription() async {
+    _unreadCountRequestId++;
+
+    final channel = _notificationChannel;
+
+    _notificationChannel = null;
+    _subscribedPharmacyId = null;
+
+    if (channel != null) {
+      await _dbService.client.removeChannel(channel);
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_removeNotificationSubscription());
+    unawaited(_removeReservationSubscription());
+    super.dispose();
+  }
+
+  Future<void> _refreshMedicinesAfterMutation() async {
+    final expectedPharmacyId = state.pharmacyDetails?.id;
+    if (expectedPharmacyId == null || expectedPharmacyId.isEmpty) return;
+
+    try {
+      final pharmacy = await _dbService
+          .getOwnedPharmacy()
+          .timeout(_saveTimeout);
+
+      if (!mounted || pharmacy == null) return;
+      if (pharmacy.id != expectedPharmacyId ||
+          state.pharmacyDetails?.id != expectedPharmacyId) {
+        return;
+      }
+
+      final medicines = await _dbService
+          .getMedicines(pharmacyId: pharmacy.id)
+          .timeout(_saveTimeout);
+
+      if (!mounted || state.pharmacyDetails?.id != expectedPharmacyId) {
+        return;
+      }
+
+      state = state.copyWith(
+        pharmacyDetails: pharmacy,
+        activePharmacyName: pharmacy.name,
+        medicines: medicines,
+        clearError: true,
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      state = state.copyWith(
+        error:
+            'A operação foi concluída, mas não foi possível '
+            'actualizar a lista de medicamentos. Detalhe: $e',
+      );
+    }
+  }
+
+  Future<void> switchPharmacy(PharmacyModel targetPharmacy) async {
+    final pharmacy = await _dbService.getOwnedPharmacy();
+
+    if (pharmacy == null || pharmacy.id != targetPharmacy.id) {
+      if (!mounted) return;
+
+      state = state.copyWith(
+        error:
+            'Não podes abrir o painel de uma farmácia '
+            'que não esteja associada à tua conta.',
+      );
+      return;
+    }
+
+    await loadDashboardData();
+  }
+
+  Future<ReservationModel> confirmarPagamentoComoFarmacia({
+    required String reservationId,
+  }) async {
+    final pharmacy = state.pharmacyDetails;
+
+    if (pharmacy == null) {
+      throw Exception(
+        'Não foi possível identificar a farmácia da conta.',
+      );
+    }
+
+    final reservation = state.reservations.where(
+      (item) => item.id == reservationId,
+    );
+
+    if (reservation.isEmpty ||
+        reservation.first.pharmacyId != pharmacy.id) {
+      throw Exception(
+        'Esta reserva não pertence à farmácia associada à conta.',
+      );
+    }
+
+    final updatedReservation =
+        await _dbService.farmaciaConfirmarPagamento(
+      reservationId: reservationId,
+    );
+
+    if (updatedReservation.id != reservationId ||
+        updatedReservation.pharmacyId != pharmacy.id) {
+      throw Exception(
+        'O Supabase devolveu uma reserva que não corresponde à farmácia activa.',
+      );
+    }
+
+    if (updatedReservation.farmaciaConfirmouPagamentoEm == null) {
+      throw Exception(
+        'O Supabase não confirmou a data da confirmação do pagamento pela farmácia.',
+      );
+    }
+
+    if (!mounted) return updatedReservation;
+
+    // A farmácia pode ter mudado enquanto o pedido ao Supabase decorria.
+    if (state.pharmacyDetails?.id != pharmacy.id) {
+      throw Exception(
+        'A farmácia activa mudou durante a confirmação. '
+        'Actualiza o painel antes de continuar.',
+      );
+    }
+
+    state = state.copyWith(
+      reservations: state.reservations.map((item) {
+        return item.id == reservationId
+            ? updatedReservation
+            : item;
+      }).toList(),
+    );
+
+    return updatedReservation;
+  }
+
+  /// Confirma a entrega física do medicamento ao cliente.
+  ///
+  /// Exige:
+  /// - Reserva pertencente à farmácia autenticada.
+  /// - Estado actual da reserva igual a Pago.
+  /// - Confirmação do pagamento do cliente.
+  /// - Confirmação de pagamento da farmácia.
+  /// - QR Code previamente validado.
+  Future<void> confirmarLevantamento(
+    String reservationId,
+  ) async {
+    final pharmacy = state.pharmacyDetails;
+
+    if (pharmacy == null) {
+      throw Exception(
+        'Não foi possível identificar a farmácia da conta.',
+      );
+    }
+
+    final matchingReservations = state.reservations.where(
+      (item) => item.id == reservationId,
+    );
+
+    if (matchingReservations.isEmpty) {
+      throw Exception(
+        'A reserva não foi encontrada no painel desta farmácia.',
+      );
+    }
+
+    final reservation = matchingReservations.first;
+
+    if (reservation.pharmacyId != pharmacy.id) {
+      throw Exception(
+        'Esta reserva não pertence à farmácia associada à conta.',
+      );
+    }
+
+    if (reservation.status.trim().toLowerCase() != 'pago') {
+      throw Exception(
+        'A reserva ainda não está validada para levantamento.',
+      );
+    }
+
+    if (reservation.clienteConfirmouPagamentoEm == null) {
+      throw Exception('O cliente ainda não confirmou o pagamento.');
+    }
+
+    if (reservation.farmaciaConfirmouPagamentoEm == null) {
+      throw Exception('A farmácia ainda não confirmou o pagamento.');
+    }
+
+    if (reservation.qrValidadoEm == null) {
+      throw Exception(
+        'O código QR ainda não foi validado pela farmácia.',
+      );
+    }
+
+    await _dbService.confirmarLevantamento(reservationId);
+
+    // Só há sucesso se o estado persistido for confirmado.
+    final List<ReservationModel> reservations;
+
+    try {
+      reservations = (await _dbService.getAllReservationsForPharmacy())
+          .where((item) => item.pharmacyId == pharmacy.id)
+          .toList();
+    } catch (e) {
+      throw Exception(
+        'O pedido foi enviado, mas não foi possível verificar o estado. '
+        'Actualiza o painel antes de repetir a operação. Detalhe: $e',
+      );
+    }
+
+    final confirmed = reservations.any(
+      (item) =>
+          item.id == reservationId &&
+          item.pharmacyId == pharmacy.id &&
+          item.status.trim().toLowerCase() == 'levantada' &&
+          item.clienteConfirmouPagamentoEm != null &&
+          item.farmaciaConfirmouPagamentoEm != null,
+    );
+
+    if (!confirmed) {
+      throw Exception(
+        'O Supabase não confirmou o estado Levantada. '
+        'Actualiza o painel antes de repetir a operação.',
+      );
+    }
+
+    if (!mounted) return;
+
+    state = state.copyWith(
+      reservations: reservations,
+      reservationsLoadFailed: false,
+    );
+
+    // Actualiza o painel, incluindo medicamentos e stock. Se já houver
+    // um carregamento em curso, espera pelo ciclo adicional.
+    await loadDashboardData(silent: true);
+  }
+
+  Future<bool> submitPaymentProof({
+    required String paymentMethod,
+    required String referenceNumber,
+    required String proofUrl,
+    String? notes,
+  }) async {
+    final pharmacy = state.pharmacyDetails;
+
+    if (pharmacy == null) {
+      state = state.copyWith(
+        error: 'Não foi possível identificar a farmácia.',
+      );
+      return false;
+    }
+
+    final payment = PharmacyPaymentModel(
+      id: 'pay-${DateTime.now().millisecondsSinceEpoch}',
+      pharmacyId: pharmacy.id,
+      pharmacyName: pharmacy.name,
+      amount: 15000.0,
+      paymentMethod: paymentMethod,
+      referenceNumber: referenceNumber,
+      proofUrl: proofUrl,
+      status: 'pending',
+      periodMonths: 1,
+      notes: notes,
+      createdAt: DateTime.now(),
+    );
+
+    try {
+      await _dbService.submitPharmacyPayment(payment);
+      await loadDashboardData();
+      return true;
+    } on UnsupportedError {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error:
+            'O envio de comprovativos ainda não está implementado no serviço.',
+      );
+      return false;
+    } catch (e) {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error: 'Não foi possível enviar o comprovativo: $e',
+      );
+      return false;
+    }
+  }
+
+  Future<bool> addMedicine(
+    MedicineModel medicine, {
+    XFile? image,
+  }) async {
+    final pharmacy = state.pharmacyDetails;
+
+    if (pharmacy == null || pharmacy.id.trim().isEmpty) {
+      state = state.copyWith(
+        error:
+            'Não foi possível identificar a farmácia da conta. '
+            'Actualiza o painel e tenta novamente.',
+      );
+      return false;
+    }
+
+    if (medicine.name.trim().isEmpty) {
+      state = state.copyWith(
+        error: 'O nome do medicamento é obrigatório.',
+      );
+      return false;
+    }
+
+    if (!medicine.priceKz.isFinite ||
+        medicine.priceKz < 0 ||
+        medicine.stockQuantity < 0) {
+      state = state.copyWith(
+        error:
+            'O preço e o stock devem ser valores válidos e não negativos.',
+      );
+      return false;
+    }
+
+    final medicineForPharmacy = MedicineModel(
+      id: medicine.id,
+      pharmacyId: pharmacy.id,
+      name: medicine.name.trim(),
+      activeIngredient: medicine.activeIngredient,
+      category: medicine.category,
+      dosage: medicine.dosage,
+      priceKz: medicine.priceKz,
+      pharmacyName: pharmacy.name,
+      province: medicine.province,
+      district: medicine.district,
+      inStock: medicine.inStock,
+      stockQuantity: medicine.stockQuantity,
+      requiresPrescription: medicine.requiresPrescription,
+      isGeneric: medicine.isGeneric,
+      genericAlternative: medicine.genericAlternative,
+      description: medicine.description,
+      dosageInstructions: medicine.dosageInstructions,
+      pharmacyLatitude: medicine.pharmacyLatitude,
+      pharmacyLongitude: medicine.pharmacyLongitude,
+    );
+
+    try {
+      await _dbService
+          .addMedicine(
+            medicineForPharmacy,
+            image: image,
           )
-          .order('criado_em', ascending: true)
-          .range(offset, offset + _salesPageSize - 1);
+          .timeout(_saveTimeout);
 
-      for (final row in rows) {
-        final createdAt = _parseDate(row['criado_em']);
+      if (!mounted) return false;
 
-        if (createdAt != null) {
-          if (!createdAt.isBefore(todayStart) &&
-              !createdAt.isAfter(now)) {
-            dailyReservations++;
-          }
+      await _refreshMedicinesAfterMutation();
 
-          if (!createdAt.isBefore(weekStart) &&
-              !createdAt.isAfter(now)) {
-            weeklyReservations++;
-          }
+      return mounted;
+    } on TimeoutException {
+      if (!mounted) return false;
 
-          if (!createdAt.isBefore(monthStart) &&
-              !createdAt.isAfter(now)) {
-            monthlyReservations++;
-          }
-        }
+      state = state.copyWith(
+        error:
+            'A gravação excedeu 25 segundos. Verifica a ligação '
+            'e o estado do Supabase antes de tentares novamente.',
+      );
+      return false;
+    } on UnsupportedError {
+      if (!mounted) return false;
 
-        // Só contabiliza vendas após levantamento e confirmação bilateral.
-        if (row['status']?.toString() != 'Levantada' ||
-            !_hasBilateralPayment(row)) {
-          continue;
-        }
+      state = state.copyWith(
+        error:
+            'A criação de medicamentos ainda não está implementada no serviço.',
+      );
+      return false;
+    } catch (e) {
+      if (!mounted) return false;
 
-        final clientConfirmation =
-            _parseDate(row['cliente_confirmou_pagamento_em']);
-        final pharmacyConfirmation =
-            _parseDate(row['farmacia_confirmou_pagamento_em']);
+      state = state.copyWith(
+        error: 'Não foi possível adicionar o medicamento: $e',
+      );
+      return false;
+    }
+  }
 
-        if (clientConfirmation == null ||
-            pharmacyConfirmation == null) {
-          continue;
-        }
+  Future<bool> updateMedicine(
+    MedicineModel medicine, {
+    XFile? image,
+  }) async {
+    final pharmacy = state.pharmacyDetails;
 
-        final confirmedAt = clientConfirmation.isAfter(pharmacyConfirmation)
-            ? clientConfirmation
-            : pharmacyConfirmation;
+    if (pharmacy == null) {
+      state = state.copyWith(
+        error: 'Não foi possível identificar a farmácia da conta.',
+      );
+      return false;
+    }
 
-        final price = _parsePrice(row['preco_kwanza']);
+    if (medicine.pharmacyId.trim().isEmpty ||
+        medicine.pharmacyId != pharmacy.id ||
+        !state.medicines.any((item) =>
+            item.id == medicine.id && item.pharmacyId == pharmacy.id)) {
+      state = state.copyWith(
+        error:
+            'Só podes editar medicamentos da farmácia associada à conta.',
+      );
+      return false;
+    }
 
-        if (confirmedAt.isAfter(now)) continue;
+    try {
+      await _dbService
+          .updateMedicine(
+            medicine,
+            image: image,
+          )
+          .timeout(_saveTimeout);
 
-        if (!confirmedAt.isBefore(todayStart)) {
-          dailySales++;
-          dailySalesValue += price;
-        }
+      if (!mounted) return false;
 
-        if (!confirmedAt.isBefore(weekStart)) {
-          weeklySales++;
-          weeklySalesValue += price;
-        }
+      await _refreshMedicinesAfterMutation();
 
-        if (!confirmedAt.isBefore(monthStart)) {
-          monthlySales++;
-          monthlySalesValue += price;
-        }
+      return mounted;
+    } on TimeoutException {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error:
+            'A actualização excedeu 25 segundos. Verifica a ligação '
+            'e o estado do Supabase antes de tentares novamente.',
+      );
+      return false;
+    } on UnsupportedError {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error:
+            'A edição de medicamentos ainda não está implementada no serviço.',
+      );
+      return false;
+    } catch (e) {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error: 'Não foi possível actualizar o medicamento: $e',
+      );
+      return false;
+    }
+  }
+
+  bool _ownsMedicine(String medicineId) {
+    final pharmacyId = state.pharmacyDetails?.id;
+    if (pharmacyId == null || pharmacyId.isEmpty || medicineId.trim().isEmpty) {
+      return false;
+    }
+
+    return state.medicines.any(
+      (medicine) =>
+          medicine.id == medicineId && medicine.pharmacyId == pharmacyId,
+    );
+  }
+
+  Future<bool> updateStock(String medicineId, int newStock) async {
+    if (!_ownsMedicine(medicineId)) {
+      state = state.copyWith(
+        error: 'O medicamento não pertence à farmácia activa.',
+      );
+      return false;
+    }
+
+    if (newStock < 0) {
+      state = state.copyWith(
+        error: 'O stock não pode ser negativo.',
+      );
+      return false;
+    }
+
+    try {
+      await _dbService.updateMedicineStock(
+        medicineId,
+        newStock,
+        newStock > 0,
+      );
+
+      await loadDashboardData();
+      return mounted;
+    } on UnsupportedError {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error:
+            'A actualização do stock ainda não está implementada no serviço.',
+      );
+      return false;
+    } catch (e) {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error: 'Não foi possível actualizar o stock: $e',
+      );
+      return false;
+    }
+  }
+
+  Future<bool> updatePrice(
+    String medicineId,
+    double newPrice,
+  ) async {
+    if (!_ownsMedicine(medicineId)) {
+      state = state.copyWith(
+        error: 'O medicamento não pertence à farmácia activa.',
+      );
+      return false;
+    }
+
+    if (!newPrice.isFinite || newPrice < 0) {
+      state = state.copyWith(
+        error: 'O preço não pode ser negativo.',
+      );
+      return false;
+    }
+
+    try {
+      await _dbService.updateMedicinePrice(
+        medicineId,
+        newPrice,
+      );
+
+      await loadDashboardData();
+      return mounted;
+    } on UnsupportedError {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error:
+            'A alteração de preços ainda não está implementada no serviço.',
+      );
+      return false;
+    } catch (e) {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error: 'Não foi possível actualizar o preço: $e',
+      );
+      return false;
+    }
+  }
+
+  Future<bool> deleteMedicine(String medicineId) async {
+    if (!_ownsMedicine(medicineId)) {
+      state = state.copyWith(
+        error: 'O medicamento não pertence à farmácia activa.',
+      );
+      return false;
+    }
+
+    try {
+      await _dbService.deleteMedicine(medicineId);
+
+      await loadDashboardData();
+      return mounted;
+    } on UnsupportedError {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error:
+            'A eliminação de medicamentos ainda não está implementada no serviço.',
+      );
+      return false;
+    } catch (e) {
+      if (!mounted) return false;
+
+      state = state.copyWith(
+        error: 'Não foi possível eliminar o medicamento: $e',
+      );
+      return false;
+    }
+  }
+
+  Future<ReservationModel?> validateQrCode(String code) async {
+    try {
+      final normalizedCode = code.trim();
+
+      if (normalizedCode.isEmpty) {
+        throw Exception('Introduz um código de reserva válido.');
       }
 
-      if (rows.length < _salesPageSize) break;
+      // A validação do código QR regista apenas a validação presencial.
+      // Não confirma o pagamento nem altera o estado da reserva.
+      // O pagamento exige confirmação independente do cliente e da farmácia.
+      // O levantamento físico continua a exigir confirmação separada.
+      return await _dbService.validateReservationByQrCode(
+        normalizedCode,
+      );
+    } on UnsupportedError {
+      if (!mounted) return null;
 
-      offset += _salesPageSize;
+      state = state.copyWith(
+        error:
+            'A validação de códigos ainda não está implementada no serviço.',
+      );
+      return null;
+    } catch (e) {
+      if (!mounted) return null;
+
+      state = state.copyWith(
+        error: 'Não foi possível validar o código: $e',
+      );
+      return null;
     }
-
-    return {
-      'daily': PlatformPeriodSummary(
-        reservations: dailyReservations,
-        confirmedSales: dailySales,
-        confirmedSalesValueKz: dailySalesValue,
-      ),
-      'weekly': PlatformPeriodSummary(
-        reservations: weeklyReservations,
-        confirmedSales: weeklySales,
-        confirmedSalesValueKz: weeklySalesValue,
-      ),
-      'monthly': PlatformPeriodSummary(
-        reservations: monthlyReservations,
-        confirmedSales: monthlySales,
-        confirmedSalesValueKz: monthlySalesValue,
-      ),
-    };
   }
 
-  Future<bool> _reloadAdminData({
-    String? completedOperation,
-  }) async {
-    state = state.copyWith(
-      isLoading: true,
-      clearError: true,
-      clearSalesError: true,
-      clearExpiredReservationsError: true,
-      clearExpiredReservationsCount: true,
-      clearPopularMedicinesError: true,
-      clearPeriodicStatsError: true,
-      salesByPharmacy: const {},
-      popularMedicines: const [],
-      periodicStats: const {},
-    );
-
-    String? pharmacyError;
-    String? paymentError;
-    String? indicatorError;
-    String? salesError;
-    String? expiredReservationsError;
-    String? popularMedicinesError;
-    String? periodicStatsError;
-
-    try {
-      final pharmList = await _dbService.getPharmacies();
-      state = state.copyWith(pharmacies: pharmList);
-    } catch (e) {
-      pharmacyError = 'Não foi possível carregar as farmácias: $e';
-    }
-
-    try {
-      final payList = await _dbService.getAllPharmacyPayments();
-      state = state.copyWith(payments: payList);
-    } on UnsupportedError catch (e) {
-      paymentError =
-          'Os pagamentos de subscrições ainda não estão implementados: $e';
-    } catch (e) {
-      paymentError =
-          'Os pagamentos de subscrições não estão disponíveis: $e';
-    }
-
-    try {
-      final result = await _dbService.client.rpc(
-        'farclik_obter_indicadores_admin',
-      );
-
-      state = state.copyWith(
-        indicators: _parseIndicators(result),
-      );
-    } catch (e) {
-      indicatorError = 'Não foi possível carregar os indicadores: $e';
-    }
-
-    try {
-      final expiredCount = await _getExpiredReservationsCount();
-
-      state = state.copyWith(
-        expiredReservationsCount: expiredCount,
-        clearExpiredReservationsError: true,
-      );
-    } catch (e) {
-      expiredReservationsError =
-          'Não foi possível carregar o total de reservas expiradas: $e';
-
-      state = state.copyWith(
-        expiredReservationsError: expiredReservationsError,
-        clearExpiredReservationsCount: true,
-      );
-    }
-
-    try {
-      final groupedSales = await _getConfirmedSalesByPharmacy();
-
-      state = state.copyWith(
-        salesByPharmacy: groupedSales,
-        clearSalesError: true,
-      );
-    } catch (e) {
-      salesError =
-          'Não foi possível carregar os indicadores das reservas por farmácia: $e';
-
-      state = state.copyWith(
-        salesError: salesError,
-        salesByPharmacy: const {},
-      );
-    }
-
-    try {
-      final popularMedicines = await _getMostPopularMedicines();
-
-      state = state.copyWith(
-        popularMedicines: popularMedicines,
-        clearPopularMedicinesError: true,
-      );
-    } catch (e) {
-      popularMedicinesError =
-          'Não foi possível carregar os medicamentos mais procurados: $e';
-
-      state = state.copyWith(
-        popularMedicines: const [],
-        popularMedicinesError: popularMedicinesError,
-      );
-    }
-
-    try {
-      final periodicStats = await _getPeriodicPlatformStats();
-
-      state = state.copyWith(
-        periodicStats: periodicStats,
-        clearPeriodicStatsError: true,
-      );
-    } catch (e) {
-      periodicStatsError =
-          'Não foi possível carregar as estatísticas por período: $e';
-
-      state = state.copyWith(
-        periodicStats: const {},
-        periodicStatsError: periodicStatsError,
-      );
-    }
-
-    final errors = <String>[
-      if (pharmacyError != null) pharmacyError,
-      if (paymentError != null) paymentError,
-      if (indicatorError != null) indicatorError,
-      if (expiredReservationsError != null) expiredReservationsError,
-      if (salesError != null) salesError,
-      if (popularMedicinesError != null) popularMedicinesError,
-      if (periodicStatsError != null) periodicStatsError,
-    ];
-
-    String? finalError;
-
-    if (errors.isNotEmpty) {
-      final details = errors.join('\n');
-
-      if (completedOperation != null) {
-        finalError =
-            '$completedOperation foi concluída, mas alguns dados '
-            'não puderam ser actualizados:\n$details';
-      } else {
-        finalError = details;
-      }
-    }
-
-    state = state.copyWith(
-      isLoading: false,
-      error: finalError,
-      clearError: finalError == null,
-    );
-
-    return errors.isEmpty;
-  }
-
-  Future<bool> approvePayment(
-    String paymentId,
-    String pharmacyId,
-    int months,
+  Future<bool> updatePrescription(
+    String id,
+    String status,
+    String? notes,
   ) async {
-    state = state.copyWith(clearError: true);
-
     try {
-      await _dbService.approvePharmacyPayment(
-        paymentId: paymentId,
-        pharmacyId: pharmacyId,
-        periodMonths: months,
+      await _dbService.updatePrescriptionStatus(
+        id,
+        status,
+        notes,
       );
 
-      await _reloadAdminData(
-        completedOperation: 'A aprovação do pagamento',
-      );
+      await loadDashboardData();
+      return mounted;
+    } on UnsupportedError {
+      if (!mounted) return false;
 
-      return true;
-    } on UnsupportedError catch (e) {
       state = state.copyWith(
-        error: 'A aprovação de pagamentos ainda não está disponível: $e',
+        error:
+            'A actualização de receitas ainda não está implementada no serviço.',
       );
       return false;
     } catch (e) {
+      if (!mounted) return false;
+
       state = state.copyWith(
-        error: 'Não foi possível aprovar o pagamento: $e',
-      );
-      return false;
-    }
-  }
-
-  Future<bool> rejectPayment(
-    String paymentId,
-    String? reason,
-  ) async {
-    state = state.copyWith(clearError: true);
-
-    try {
-      await _dbService.rejectPharmacyPayment(
-        paymentId,
-        reason,
-      );
-
-      await _reloadAdminData(
-        completedOperation: 'A rejeição do pagamento',
-      );
-
-      return true;
-    } on UnsupportedError catch (e) {
-      state = state.copyWith(
-        error: 'A rejeição de pagamentos ainda não está disponível: $e',
-      );
-      return false;
-    } catch (e) {
-      state = state.copyWith(
-        error: 'Não foi possível rejeitar o pagamento: $e',
-      );
-      return false;
-    }
-  }
-
-  Future<bool> setPharmacyStatus(
-    String pharmacyId,
-    String status, {
-    DateTime? customDueDate,
-  }) async {
-    state = state.copyWith(clearError: true);
-
-    try {
-      await _dbService.updatePharmacySubscription(
-        pharmacyId: pharmacyId,
-        status: status,
-        nextDueDate: customDueDate,
-      );
-
-      await _reloadAdminData(
-        completedOperation: 'A alteração da subscrição',
-      );
-
-      return true;
-    } on UnsupportedError catch (e) {
-      state = state.copyWith(
-        error: 'A alteração de subscrições ainda não está disponível: $e',
-      );
-      return false;
-    } catch (e) {
-      state = state.copyWith(
-        error: 'Não foi possível alterar a subscrição: $e',
+        error: 'Não foi possível actualizar a receita: $e',
       );
       return false;
     }
   }
 }
 
-final adminSubscriptionProvider = StateNotifierProvider<
-    AdminSubscriptionNotifier, AdminSubscriptionState>((ref) {
+final pharmacyDashboardProvider = StateNotifierProvider<
+    PharmacyDashboardNotifier, PharmacyDashboardState>((ref) {
   final dbService = ref.watch(supabaseDatabaseServiceProvider);
-
-  return AdminSubscriptionNotifier(dbService);
+  return PharmacyDashboardNotifier(dbService);
 });
