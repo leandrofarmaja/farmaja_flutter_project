@@ -1,3 +1,4 @@
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -140,26 +141,39 @@ class AdminSubscriptionState {
 
   double get confirmedPaymentsValue => totalConfirmedSalesValue;
 
-  int get totalConfirmedSales => salesByPharmacy.values.fold(
-        0,
-        (total, item) => total + item.paidReservations,
+  // Os totais globais vêm da RPC administrativa (SECURITY DEFINER).
+  // A consulta directa por farmácia permanece como fallback/detalhe.
+  int get totalConfirmedSales => _indicatorInt(
+        'reservas_levantadas_com_pagamento_confirmado',
+        fallback: salesByPharmacy.values.fold(
+          0,
+          (total, item) => total + item.paidReservations,
+        ),
       );
 
-  double get totalConfirmedSalesValue => salesByPharmacy.values.fold(
-        0.0,
-        (total, item) => total + item.confirmedValueKz,
+  double get totalConfirmedSalesValue => _indicatorDouble(
+        'valor_vendas_levantadas_kwanza',
+        fallback: salesByPharmacy.values.fold(
+          0.0,
+          (total, item) => total + item.confirmedValueKz,
+        ),
       );
 
-  int get pendingReservationsCount => salesByPharmacy.values.fold(
-        0,
-        (total, item) => total + item.pendingReservations,
+  int get pendingReservationsCount => _indicatorInt(
+        'reservas_pendentes',
+        fallback: salesByPharmacy.values.fold(
+          0,
+          (total, item) => total + item.pendingReservations,
+        ),
       );
 
-  int get totalExpiredReservations =>
-      expiredReservationsCount ??
-      salesByPharmacy.values.fold(
-        0,
-        (total, item) => total + item.expiredReservations,
+  int get totalExpiredReservations => _indicatorInt(
+        'reservas_expiradas',
+        fallback: expiredReservationsCount ??
+            salesByPharmacy.values.fold(
+              0,
+              (total, item) => total + item.expiredReservations,
+            ),
       );
 
   PharmacySalesSummary salesForPharmacy(String pharmacyId) {
@@ -219,6 +233,14 @@ class AdminSubscriptionState {
     if (value is num) return value.toInt();
 
     return int.tryParse(value?.toString() ?? '') ?? fallback;
+  }
+
+  double _indicatorDouble(String key, {double fallback = 0}) {
+    final value = indicators[key];
+
+    if (value is num) return value.toDouble();
+
+    return double.tryParse(value?.toString() ?? '') ?? fallback;
   }
 }
 
