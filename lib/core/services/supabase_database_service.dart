@@ -18,6 +18,41 @@ class SupabaseDatabaseService {
 
   SupabaseClient get client => _client;
 
+  /// Aguarda a recuperação da sessão antes de executar operações
+  /// exclusivas da farmácia. Não altera nem contorna as regras RLS.
+  Future<User> _requirePharmacyUser() async {
+    final currentUser = _client.auth.currentUser;
+    if (currentUser != null) return currentUser;
+
+    final currentSession = _client.auth.currentSession;
+    if (currentSession?.user != null) return currentSession!.user;
+
+    // Inicia a subscrição antes da segunda verificação para reduzir
+    // o risco de perder um evento de recuperação da sessão.
+    final authEventFuture = _client.auth.onAuthStateChange
+        .firstWhere((state) => state.session?.user != null)
+        .timeout(const Duration(seconds: 12));
+
+    final userAfterSubscription = _client.auth.currentUser;
+    if (userAfterSubscription != null) return userAfterSubscription;
+
+    try {
+      final event = await authEventFuture;
+
+      final recoveredUser = event.session?.user;
+      if (recoveredUser != null) return recoveredUser;
+    } on TimeoutException {
+      throw Exception(
+        'Não foi possível recuperar a sessão da farmácia. '
+        'Confirma a ligação e inicia sessão novamente.',
+      );
+    }
+
+    throw Exception(
+      'Não existe uma sessão autenticada da farmácia.',
+    );
+  }
+
   static const String _prescriptionUnavailableMessage =
       'Envio de receitas indisponível. Por enquanto, apresente '
       'a receita médica directamente na farmácia, quando necessário.';
@@ -442,15 +477,10 @@ class SupabaseDatabaseService {
   Future<List<ReservationModel>> getAllReservationsForPharmacy({
     String? pharmacyName,
   }) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão com a conta da farmácia.',
-      );
-    }
-
     try {
+      // Aguarda a recuperação da sessão antes de chamar a RPC.
+      await _requirePharmacyUser();
+
       // A RPC é a fonte principal e aplica a autorização no servidor.
       // Se falhar, não se tenta consultar reservas por outra via.
       final rpcResult = await _client.rpc('listar_reservas_farmacia');
@@ -1318,15 +1348,9 @@ class SupabaseDatabaseService {
   }
 
   Future<PharmacyModel?> getOwnedPharmacy() async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão com a conta da farmácia.',
-      );
-    }
-
     try {
+      final currentUser = await _requirePharmacyUser();
+
       final response = await _client
           .from('farmacias')
           .select(
