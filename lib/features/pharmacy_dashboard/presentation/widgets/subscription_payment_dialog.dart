@@ -1,16 +1,26 @@
+
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
 import '../../../../core/constants/app_colors.dart';
 
 class SubscriptionPaymentDialog extends StatefulWidget {
-  final Function({
+  final double monthlyFee;
+
+  final Future<bool> Function({
     required String paymentMethod,
     required String referenceNumber,
-    required String proofUrl,
+    required int periodMonths,
+    required Uint8List proofBytes,
+    required String proofFileName,
     String? notes,
   }) onSubmit;
 
   const SubscriptionPaymentDialog({
     super.key,
+    required this.monthlyFee,
     required this.onSubmit,
   });
 
@@ -22,68 +32,149 @@ class SubscriptionPaymentDialog extends StatefulWidget {
 class _SubscriptionPaymentDialogState
     extends State<SubscriptionPaymentDialog> {
   final _formKey = GlobalKey<FormState>();
-
-  String _paymentMethod = 'Transferência IBAN';
-
   final _referenceController = TextEditingController();
-
-  final _proofUrlController = TextEditingController(
-    text:
-        'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=500',
-  );
-
   final _notesController = TextEditingController();
 
+  String _paymentMethod = 'Transferência IBAN';
+  int _periodMonths = 3;
+
+  Uint8List? _proofBytes;
+  String? _proofFileName;
+
   bool _isSubmitting = false;
+
+  static const int _maxFileSize = 10 * 1024 * 1024;
+
+  double get _totalAmount => widget.monthlyFee * _periodMonths;
 
   @override
   void dispose() {
     _referenceController.dispose();
-    _proofUrlController.dispose();
     _notesController.dispose();
     super.dispose();
+  }
+
+  String _formatKz(num value) {
+    final formatted = value.toStringAsFixed(0);
+    final buffer = StringBuffer();
+
+    for (var i = 0; i < formatted.length; i++) {
+      buffer.write(formatted[i]);
+
+      final remaining = formatted.length - i - 1;
+      if (remaining > 0 && remaining % 3 == 0) {
+        buffer.write('.');
+      }
+    }
+
+    return '${buffer.toString()} Kz';
+  }
+
+  Future<void> _selectProof() async {
+    if (_isSubmitting) return;
+
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
+        withData: true,
+        allowMultiple: false,
+      );
+
+      if (!mounted || result == null || result.files.isEmpty) return;
+
+      final file = result.files.single;
+      final bytes = file.bytes;
+
+      if (bytes == null || bytes.isEmpty) {
+        _showMessage(
+          'Não foi possível ler o ficheiro seleccionado.',
+          isError: true,
+        );
+        return;
+      }
+
+      if (file.size > _maxFileSize) {
+        _showMessage(
+          'O comprovativo não pode ultrapassar 10 MB.',
+          isError: true,
+        );
+        return;
+      }
+
+      setState(() {
+        _proofBytes = bytes;
+        _proofFileName = file.name;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      _showMessage(
+        'Erro ao seleccionar o comprovativo: $e',
+        isError: true,
+      );
+    }
+  }
+
+  void _showMessage(String message, {bool isError = false}) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor:
+            isError ? Colors.red.shade700 : AppColors.primary,
+      ),
+    );
   }
 
   Future<void> _submit() async {
     if (_isSubmitting) return;
 
-    if (_formKey.currentState!.validate()) {
-      setState(() => _isSubmitting = true);
+    if (!_formKey.currentState!.validate()) return;
 
-      try {
-        await widget.onSubmit(
-          paymentMethod: _paymentMethod,
-          referenceNumber: _referenceController.text.trim(),
-          proofUrl: _proofUrlController.text.trim(),
-          notes: _notesController.text.trim().isEmpty
-              ? null
-              : _notesController.text.trim(),
-        );
+    if (_proofBytes == null || _proofFileName == null) {
+      _showMessage(
+        'Anexa o comprovativo da transferência antes de continuar.',
+        isError: true,
+      );
+      return;
+    }
 
-        if (!mounted) return;
+    setState(() => _isSubmitting = true);
 
-        Navigator.pop(context);
+    try {
+      final success = await widget.onSubmit(
+        paymentMethod: _paymentMethod,
+        referenceNumber: _referenceController.text.trim(),
+        periodMonths: _periodMonths,
+        proofBytes: _proofBytes!,
+        proofFileName: _proofFileName!,
+        notes: _notesController.text.trim().isEmpty
+            ? null
+            : _notesController.text.trim(),
+      );
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Comprovativo de 15.000 Kz enviado com sucesso! Aguarda aprovação do administrador.',
-            ),
-            backgroundColor: AppColors.primary,
-          ),
-        );
-      } catch (e) {
-        if (!mounted) return;
+      if (!mounted) return;
 
+      if (!success) {
         setState(() => _isSubmitting = false);
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Não foi possível submeter o pagamento: $e'),
-            backgroundColor: Colors.red.shade700,
-          ),
+        _showMessage(
+          'O pagamento não foi registado. Verifica a ligação e tenta novamente.',
+          isError: true,
         );
+        return;
       }
+
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() => _isSubmitting = false);
+      _showMessage(
+        'Não foi possível enviar o comprovativo: $e',
+        isError: true,
+      );
     }
   }
 
@@ -102,350 +193,420 @@ class _SubscriptionPaymentDialogState
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
-        child: Container(
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: SizedBox(
-            height: screenHeight * 0.82,
-            child: SingleChildScrollView(
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(alpha: 0.10),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: const Icon(
-                            Icons.workspace_premium_rounded,
-                            color: AppColors.primary,
-                            size: 26,
-                          ),
+        child: SizedBox(
+          height: screenHeight * 0.84,
+          child: Padding(
+            padding: const EdgeInsets.all(22),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                        const SizedBox(width: 12),
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Renovar subscrição',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF173B57),
-                                ),
-                              ),
-                              SizedBox(height: 3),
-                              Text(
-                                'Pagamento mensal da farmácia',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.black54,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Fechar',
-                          onPressed: _isSubmitting
-                              ? null
-                              : () => Navigator.pop(context),
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 20),
-
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            AppColors.primary.withValues(alpha: 0.10),
-                            const Color(0xFFEFF8F1),
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: AppColors.primary.withValues(alpha: 0.20),
+                        child: const Icon(
+                          Icons.workspace_premium_rounded,
+                          color: AppColors.primary,
+                          size: 26,
                         ),
                       ),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Renovar subscrição',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF173B57),
+                              ),
+                            ),
+                            SizedBox(height: 3),
+                            Text(
+                              'Pagamento da farmácia',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.black54,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Fechar',
+                        onPressed: _isSubmitting
+                            ? null
+                            : () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Expanded(
+                    child: SingleChildScrollView(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'VALOR DA MENSALIDADE',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.8,
-                              color: AppColors.primaryDark,
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  AppColors.primary.withValues(alpha: 0.10),
+                                  const Color(0xFFEFF8F1),
+                                ],
+                              ),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: AppColors.primary.withValues(
+                                  alpha: 0.20,
+                                ),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'MENSALIDADE',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.8,
+                                    color: AppColors.primaryDark,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  _formatKz(widget.monthlyFee),
+                                  style: const TextStyle(
+                                    fontSize: 25,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF173B57),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Valor mensal da subscrição FARCLIK',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.black54,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 5),
+                          const SizedBox(height: 20),
                           const Text(
-                            '15.000 Kz',
+                            'Plano de renovação',
                             style: TextStyle(
-                              fontSize: 27,
-                              fontWeight: FontWeight.w900,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
                               color: Color(0xFF173B57),
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Subscrição mensal da plataforma FARCLIK',
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<int>(
+                            initialValue: _periodMonths,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: 'Período',
+                              prefixIcon: const Icon(Icons.calendar_month),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            items: [3, 6, 12].map((months) {
+                              return DropdownMenuItem<int>(
+                                value: months,
+                                child: Text(
+                                  '$months meses — ${_formatKz(widget.monthlyFee * months)}',
+                                ),
+                              );
+                            }).toList(),
+                            onChanged: _isSubmitting
+                                ? null
+                                : (value) {
+                                    if (value != null) {
+                                      setState(() {
+                                        _periodMonths = value;
+                                      });
+                                    }
+                                  },
+                          ),
+                          const SizedBox(height: 12),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF0F8F2),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: AppColors.primary.withValues(
+                                  alpha: 0.25,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Expanded(
+                                  child: Text(
+                                    'Total a pagar',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF173B57),
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  _formatKz(_totalAmount),
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w900,
+                                    color: AppColors.primaryDark,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          const Text(
+                            'Dados bancários',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF173B57),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(15),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF4F8FC),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: const Color(0xFFDCE8F2),
+                              ),
+                            ),
+                            child: const Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '🇦🇴 Dados para pagamento',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.primaryDark,
+                                  ),
+                                ),
+                                SizedBox(height: 12),
+                                _BankDetailRow(
+                                  label: 'Banco',
+                                  value: 'BFA / BAI / Atlântico',
+                                ),
+                                _BankDetailRow(
+                                  label: 'Titular',
+                                  value: 'FarmaJá Angola Lda',
+                                ),
+                                _BankDetailRow(
+                                  label: 'IBAN',
+                                  value: 'AO06 0040 0000 8192 1001 3018 9',
+                                ),
+                                _BankDetailRow(
+                                  label: 'Mensalidade',
+                                  value: '15.000 Kz / mês',
+                                  valueColor: AppColors.primary,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          const Text(
+                            'Informações do pagamento',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF173B57),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          DropdownButtonFormField<String>(
+                            initialValue: _paymentMethod,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: 'Método de pagamento',
+                              prefixIcon: const Icon(Icons.payment_rounded),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'Transferência IBAN',
+                                child: Text('Transferência IBAN (BFA / BAI)'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'Multicaixa Express',
+                                child: Text('Multicaixa Express'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'BAI Directo',
+                                child: Text('BAI Directo'),
+                              ),
+                            ],
+                            onChanged: _isSubmitting
+                                ? null
+                                : (value) {
+                                    if (value != null) {
+                                      setState(() {
+                                        _paymentMethod = value;
+                                      });
+                                    }
+                                  },
+                          ),
+                          const SizedBox(height: 14),
+                          TextFormField(
+                            controller: _referenceController,
+                            textInputAction: TextInputAction.next,
+                            decoration: InputDecoration(
+                              labelText: 'N.º do comprovativo / referência *',
+                              hintText: 'Ex.: MCX-882319',
+                              prefixIcon: const Icon(Icons.tag_rounded),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            validator: (value) =>
+                                value == null || value.trim().isEmpty
+                                    ? 'Insira a referência do pagamento'
+                                    : null,
+                          ),
+                          const SizedBox(height: 14),
+                          OutlinedButton.icon(
+                            onPressed: _isSubmitting ? null : _selectProof,
+                            icon: const Icon(Icons.upload_file_rounded),
+                            label: Text(
+                              _proofFileName == null
+                                  ? 'Anexar comprovativo (PDF ou imagem)'
+                                  : 'Alterar comprovativo',
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(
+                                double.infinity,
+                                50,
+                              ),
+                            ),
+                          ),
+                          if (_proofFileName != null) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.attach_file,
+                                  size: 18,
+                                  color: AppColors.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _proofFileName!,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Remover ficheiro',
+                                  onPressed: _isSubmitting
+                                      ? null
+                                      : () {
+                                          setState(() {
+                                            _proofBytes = null;
+                                            _proofFileName = null;
+                                          });
+                                        },
+                                  icon: const Icon(
+                                    Icons.close,
+                                    size: 18,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          const SizedBox(height: 14),
+                          TextFormField(
+                            controller: _notesController,
+                            minLines: 2,
+                            maxLines: 3,
+                            decoration: InputDecoration(
+                              labelText: 'Observações / NIF da farmácia',
+                              alignLabelWithHint: true,
+                              prefixIcon: const Icon(Icons.notes_rounded),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'O comprovativo será enviado para validação do administrador. '
+                            'A subscrição só será activada após aprovação.',
                             style: TextStyle(
                               fontSize: 12,
-                              color: Colors.grey.shade700,
+                              color: Colors.black54,
                             ),
                           ),
                         ],
                       ),
                     ),
-
-                    const SizedBox(height: 20),
-
-                    const Text(
-                      'Dados bancários',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF173B57),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(15),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF4F8FC),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: const Color(0xFFDCE8F2),
-                        ),
-                      ),
-                      child: const Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '🇦🇴 Dados para pagamento',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.primaryDark,
-                            ),
-                          ),
-                          SizedBox(height: 12),
-                          _BankDetailRow(
-                            label: 'Banco',
-                            value: 'BFA / BAI / Atlântico',
-                          ),
-                          _BankDetailRow(
-                            label: 'Titular',
-                            value: 'FarmaJá Angola Lda',
-                          ),
-                          _BankDetailRow(
-                            label: 'IBAN',
-                            value: 'AO06 0040 0000 8192 1001 3018 9',
-                          ),
-                          _BankDetailRow(
-                            label: 'Mensalidade',
-                            value: '15.000 Kz / mês',
-                            valueColor: AppColors.primary,
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 22),
-
-                    const Text(
-                      'Informações do pagamento',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF173B57),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    DropdownButtonFormField<String>(
-                      initialValue: _paymentMethod,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: 'Método de pagamento',
-                        prefixIcon: const Icon(Icons.payment_rounded),
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(
-                            color: Color(0xFFE2E8F0),
-                          ),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(
-                            color: Color(0xFFE2E8F0),
-                          ),
-                        ),
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'Transferência IBAN',
-                          child: Text('Transferência IBAN (BFA / BAI)'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'Multicaixa Express',
-                          child: Text('Multicaixa Express'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'BAI Directo',
-                          child: Text('BAI Directo'),
-                        ),
-                      ],
-                      onChanged: _isSubmitting
-                          ? null
-                          : (val) {
-                              if (val != null) {
-                                setState(() => _paymentMethod = val);
-                              }
-                            },
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    TextFormField(
-                      controller: _referenceController,
-                      textInputAction: TextInputAction.next,
-                      decoration: InputDecoration(
-                        labelText: 'N.º do comprovativo / referência *',
-                        hintText: 'Ex.: MCX-882319',
-                        prefixIcon: const Icon(Icons.tag_rounded),
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(
-                            color: Color(0xFFE2E8F0),
-                          ),
+                      ),
+                      icon: _isSubmitting
+                          ? const SizedBox(
+                              width: 19,
+                              height: 19,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Icon(Icons.send_rounded),
+                      label: Text(
+                        _isSubmitting
+                            ? 'A enviar...'
+                            : 'Enviar comprovativo — ${_formatKz(_totalAmount)}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
-                      validator: (v) =>
-                          v == null || v.trim().isEmpty
-                              ? 'Insira a referência'
-                              : null,
+                      onPressed: _isSubmitting ? null : _submit,
                     ),
-
-                    const SizedBox(height: 14),
-
-                    TextFormField(
-                      controller: _proofUrlController,
-                      keyboardType: TextInputType.url,
-                      textInputAction: TextInputAction.next,
-                      decoration: InputDecoration(
-                        labelText: 'URL da imagem do comprovativo',
-                        hintText: 'https://...',
-                        helperText: 'Campo opcional',
-                        prefixIcon: const Icon(Icons.image_outlined),
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(
-                            color: Color(0xFFE2E8F0),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    TextFormField(
-                      controller: _notesController,
-                      minLines: 2,
-                      maxLines: 3,
-                      textInputAction: TextInputAction.newline,
-                      decoration: InputDecoration(
-                        labelText: 'Observações / NIF da farmácia',
-                        hintText:
-                            'Ex.: NIF: 5001928312 - Pagamento referente a Agosto',
-                        prefixIcon: const Icon(Icons.notes_rounded),
-                        alignLabelWithHint: true,
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: const BorderSide(
-                            color: Color(0xFFE2E8F0),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 22),
-
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          disabledBackgroundColor:
-                              AppColors.primary.withValues(alpha: 0.5),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          elevation: 0,
-                        ),
-                        icon: _isSubmitting
-                            ? const SizedBox(
-                                width: 19,
-                                height: 19,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.send_rounded),
-                        label: Text(
-                          _isSubmitting
-                              ? 'A submeter...'
-                              : 'Enviar comprovativo de 15.000 Kz',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        onPressed: _isSubmitting ? null : _submit,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
