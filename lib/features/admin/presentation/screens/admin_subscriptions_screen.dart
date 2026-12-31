@@ -1,1950 +1,1703 @@
-import 'dart:async';
-
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-
-import '../../features/medicines/domain/medicine_model.dart';
-import '../../features/pharmacies/domain/pharmacy_model.dart';
-import '../../features/pharmacies/domain/pharmacy_payment_model.dart';
-import '../../features/reservations/domain/reservation_model.dart';
-import '../../features/prescriptions/domain/prescription_model.dart';
-import '../../features/auth/domain/user_model.dart';
-import '../../features/reviews/domain/review_model.dart';
-import '../../features/admin/domain/admin_notification_model.dart';
-
-class SupabaseDatabaseService {
-  final SupabaseClient _client = Supabase.instance.client;
-
-  SupabaseClient get client => _client;
-
-  /// Aguarda a recuperação da sessão antes de executar operações
-  /// exclusivas da farmácia. Não altera nem contorna as regras RLS.
-  Future<User> _requirePharmacyUser() async {
-    final currentUser = _client.auth.currentUser;
-    if (currentUser != null) return currentUser;
-
-    final currentSession = _client.auth.currentSession;
-    if (currentSession?.user != null) return currentSession!.user;
-
-    // Inicia a subscrição antes da segunda verificação para reduzir
-    // o risco de perder um evento de recuperação da sessão.
-    final authEventFuture = _client.auth.onAuthStateChange
-        .firstWhere((state) => state.session?.user != null)
-        .timeout(const Duration(seconds: 12));
-
-    final userAfterSubscription = _client.auth.currentUser;
-    if (userAfterSubscription != null) return userAfterSubscription;
-
-    try {
-      final event = await authEventFuture;
-
-      final recoveredUser = event.session?.user;
-      if (recoveredUser != null) return recoveredUser;
-    } on TimeoutException {
-      throw Exception(
-        'Não foi possível recuperar a sessão da farmácia. '
-        'Confirma a ligação e inicia sessão novamente.',
-      );
-    }
-
-    throw Exception(
-      'Não existe uma sessão autenticada da farmácia.',
-    );
-  }
-
-  static const String _prescriptionUnavailableMessage =
-      'Envio de receitas indisponível. Por enquanto, apresente '
-      'a receita médica directamente na farmácia, quando necessário.';
-
-  static const String _medicineImagesBucket = 'medicamentos';
-  static const int _maxMedicineImageSize = 5 * 1024 * 1024;
-
-  static const String _reservationSelect =
-      'id, medicamento_id, farmacia_id, status, '
-      'codigo_reserva, url_foto_receita, criado_em, '
-      'user_id, preco_kwanza, expira_em, receita_enviada, '
-      'metodo_pagamento, cliente_confirmou_pagamento_em, '
-      'farmacia_confirmou_pagamento_em, qr_validado_em, '
-      'receita_autorizada, receita_verificada_em, '
-      'medicamentos(nome_medicamento, imagem_url), farmacias(nome)';
-
-  // ============================================================
-  // IMAGENS DOS MEDICAMENTOS
-  // ============================================================
-
-  String _medicineImageExtension(XFile image) {
-    final fileName = image.name.trim().toLowerCase();
-    final dotIndex = fileName.lastIndexOf('.');
-
-    if (dotIndex < 0 || dotIndex == fileName.length - 1) {
-      throw ArgumentError(
-        'A imagem deve ter uma extensão JPEG, JPG, PNG ou WebP.',
-      );
-    }
-
-    final extension = fileName.substring(dotIndex + 1);
-
-    const allowedExtensions = <String>{
-      'jpg',
-      'jpeg',
-      'png',
-      'webp',
-    };
-
-    if (!allowedExtensions.contains(extension)) {
-      throw ArgumentError(
-        'Formato de imagem não permitido. '
-        'Utiliza JPEG, PNG ou WebP.',
-      );
-    }
-
-    return extension;
-  }
-
-  String _medicineImageContentType(String extension) {
-    switch (extension) {
-      case 'jpg':
-      case 'jpeg':
-        return 'image/jpeg';
-      case 'png':
-        return 'image/png';
-      case 'webp':
-        return 'image/webp';
-      default:
-        throw ArgumentError(
-          'Formato de imagem não suportado.',
-        );
-    }
-  }
-
-  Future<String> _uploadMedicineImage({
-    required XFile image,
-    required String pharmacyId,
-  }) async {
-    final normalizedPharmacyId = pharmacyId.trim();
-
-    if (normalizedPharmacyId.isEmpty ||
-        normalizedPharmacyId.contains('/') ||
-        normalizedPharmacyId.contains('\\') ||
-        normalizedPharmacyId == '.' ||
-        normalizedPharmacyId == '..') {
-      throw ArgumentError(
-        'O identificador da farmácia é inválido.',
-      );
-    }
-
-    final extension = _medicineImageExtension(image);
-    final contentType = _medicineImageContentType(extension);
-    final bytes = await image.readAsBytes();
-
-    if (bytes.isEmpty) {
-      throw Exception(
-        'O ficheiro da imagem está vazio.',
-      );
-    }
-
-    if (bytes.length > _maxMedicineImageSize) {
-      throw Exception(
-        'A imagem excede o limite permitido de 5 MB.',
-      );
-    }
-
-    final fileName =
-        '${DateTime.now().microsecondsSinceEpoch}.$extension';
-
-    final storagePath = '$normalizedPharmacyId/$fileName';
-
-    await _client.storage
-        .from(_medicineImagesBucket)
-        .uploadBinary(
-          storagePath,
-          bytes,
-          fileOptions: FileOptions(
-            contentType: contentType,
-            upsert: false,
-          ),
-        );
-
-    return _client.storage
-        .from(_medicineImagesBucket)
-        .getPublicUrl(storagePath);
-  }
-
-  Future<void> _removeUploadedMedicineImage(
-    String? imageUrl,
-  ) async {
-    if (imageUrl == null || imageUrl.trim().isEmpty) {
-      return;
-    }
-
-    try {
-      final uri = Uri.tryParse(imageUrl);
-
-      if (uri == null) return;
-
-      const marker =
-          '/storage/v1/object/public/$_medicineImagesBucket/';
-
-      final pathIndex = uri.path.indexOf(marker);
-
-      if (pathIndex < 0) return;
-
-      final storagePath = Uri.decodeComponent(
-        uri.path.substring(
-          pathIndex + marker.length,
-        ),
-      );
-
-      if (storagePath.isEmpty) return;
-
-      await _client.storage
-          .from(_medicineImagesBucket)
-          .remove([storagePath]);
-    } catch (_) {
-      // A limpeza da imagem é secundária.
-      // Não deve substituir o erro da operação principal.
-    }
-  }
-
-  // ============================================================
-  // MEDICAMENTOS
-  // ============================================================
-
-  Future<List<MedicineModel>> getMedicines({
-    String? query,
-    String? province,
-    String? pharmacyId,
-    bool? onlyInStock,
-    bool? genericsOnly,
-  }) async {
-    if (province != null && province.trim().isNotEmpty) {
-      throw UnsupportedError(
-        'A tabela medicamentos ainda não possui uma coluna de província.',
-      );
-    }
-
-    if (genericsOnly == true) {
-      throw UnsupportedError(
-        'A tabela medicamentos ainda não possui informação sobre genéricos.',
-      );
-    }
-
-    if (pharmacyId != null && pharmacyId.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador da farmácia não pode estar vazio.',
-      );
-    }
-
-    try {
-      var request = _client
-          .from('medicamentos')
-          .select(
-            'id, nome_medicamento, preco_kwanza, farmacia_id, '
-            'disponivel, quantidade_stock, '
-            'receita_obrigatoria, imagem_url, '
-            // ALTERAÇÃO: localização real da farmácia.
-            'farmacias(id, nome, endereco, telefone, aberta_agora, '
-            'avaliacao, provincia, municipio, latitude, longitude)',
-          );
-
-      if (pharmacyId != null) {
-        request = request.eq('farmacia_id', pharmacyId.trim());
-      }
-
-      final response = await request.order('nome_medicamento');
-
-      final rows = List<Map<String, dynamic>>.from(response);
-
-      final filteredRows = rows.where((row) {
-        final stockValue = row['quantidade_stock'];
-
-        final stockQuantity =
-            stockValue is num ? stockValue.toInt() : 0;
-
-        final available =
-            row['disponivel'] == true && stockQuantity > 0;
-
-        if (onlyInStock == true && !available) {
-          return false;
-        }
-
-        if (query != null && query.trim().isNotEmpty) {
-          final name = (row['nome_medicamento'] ?? '')
-              .toString()
-              .toLowerCase();
-
-          if (!name.contains(query.trim().toLowerCase())) {
-            return false;
-          }
-        }
-
-        return true;
-      });
-
-      return filteredRows.map(_medicineFromDatabase).toList();
-    } catch (e) {
-      throw Exception(
-        'Não foi possível carregar os medicamentos: $e',
-      );
-    }
-  }
-
-  Future<MedicineModel?> getMedicineById(String id) async {
-    if (id.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador do medicamento é obrigatório.',
-      );
-    }
-
-    try {
-      final response = await _client
-          .from('medicamentos')
-          .select(
-            'id, nome_medicamento, preco_kwanza, farmacia_id, '
-            'disponivel, quantidade_stock, '
-            'receita_obrigatoria, imagem_url, '
-            // ALTERAÇÃO: localização real da farmácia.
-            'farmacias(id, nome, endereco, telefone, aberta_agora, '
-            'avaliacao, provincia, municipio, latitude, longitude)',
-          )
-          .eq('id', id.trim())
-          .maybeSingle();
-
-      if (response == null) return null;
-
-      return _medicineFromDatabase(
-        Map<String, dynamic>.from(response),
-      );
-    } catch (e) {
-      throw Exception(
-        'Não foi possível consultar o medicamento: $e',
-      );
-    }
-  }
-
-  MedicineModel _medicineFromDatabase(
-    Map<String, dynamic> row,
-  ) {
-    final pharmacyValue = row['farmacias'];
-
-    final pharmacy = pharmacyValue is Map
-        ? Map<String, dynamic>.from(pharmacyValue)
-        : <String, dynamic>{};
-
-    final price = row['preco_kwanza'];
-    final stockValue = row['quantidade_stock'];
-
-    final stockQuantity =
-        stockValue is num ? stockValue.toInt() : 0;
-
-    final available =
-        row['disponivel'] == true && stockQuantity > 0;
-
-    final rawImageUrl = row['imagem_url']?.toString().trim();
-
-    // ALTERAÇÃO: leitura e conversão das coordenadas reais.
-    final latitude = pharmacy['latitude'];
-    final longitude = pharmacy['longitude'];
-
-    return MedicineModel(
-      id: (row['id'] ?? '').toString(),
-      pharmacyId: (row['farmacia_id'] ?? '').toString(),
-      name: (row['nome_medicamento'] ?? '').toString(),
-      activeIngredient: '',
-      category: '',
-      dosage: '',
-      priceKz: price is num ? price.toDouble() : 0.0,
-      pharmacyName: (pharmacy['nome'] ?? '').toString(),
-
-      // ALTERAÇÃO: província e município da farmácia.
-      province: (pharmacy['provincia'] ?? '').toString(),
-      district: (pharmacy['municipio'] ?? '').toString(),
-
-      inStock: available,
-      stockQuantity: stockQuantity,
-      requiresPrescription: row['receita_obrigatoria'] == true,
-      isGeneric: false,
-      genericAlternative: null,
-      description: '',
-      dosageInstructions: '',
-
-      // ALTERAÇÃO: coordenadas verdadeiras, sem valores fictícios.
-      pharmacyLatitude:
-          latitude is num ? latitude.toDouble() : 0.0,
-      pharmacyLongitude:
-          longitude is num ? longitude.toDouble() : 0.0,
-
-      imageUrl: rawImageUrl == null || rawImageUrl.isEmpty
-          ? null
-          : rawImageUrl,
-    );
-  }
-
-  // ============================================================
-  // RESERVAS DO CLIENTE
-  // ============================================================
-
-  Future<List<ReservationModel>> getReservations(
-    String userId,
-  ) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null || currentUser.id != userId) {
-      throw Exception(
-        'Só podes consultar as reservas da conta autenticada.',
-      );
-    }
-
-    try {
-      final response = await _client
-          .from('reservas')
-          .select(_reservationSelect)
-          .eq('user_id', currentUser.id)
-          .order('criado_em', ascending: false);
-
-      final reservationRows =
-          List<Map<String, dynamic>>.from(response);
-
-      if (reservationRows.isEmpty) {
-        return <ReservationModel>[];
-      }
-
-      // Reservas com qualquer avaliação registada (a nota é opcional).
-      final reviewedReservationIds = <String>{};
-      final ratingByReservation = <String, double>{};
-      var reviewStatusKnown = true;
-
-      // As avaliações são complementares.
-      // A sua falha nunca deve impedir o carregamento das reservas.
-      try {
-        final reviewResponse = await _client
-            .from('avaliacoes')
-            .select('reservation_id, pharmacy_rating, created_at')
-            .eq('user_id', currentUser.id)
-            .order('created_at', ascending: false);
-
-        for (final review
-            in List<Map<String, dynamic>>.from(reviewResponse)) {
-          final reservationId =
-              (review['reservation_id'] ?? '').toString();
-
-          if (reservationId.isEmpty) continue;
-
-          // Existir uma linha já significa "avaliada",
-          // mesmo que a nota venha nula ou num formato inesperado.
-          reviewedReservationIds.add(reservationId);
-
-          final rating = review['pharmacy_rating'];
-
-          // As linhas vêm da mais recente para a mais antiga:
-          // mantém-se a primeira nota válida de cada reserva.
-          if (rating is num &&
-              !ratingByReservation.containsKey(reservationId)) {
-            ratingByReservation[reservationId] = rating.toDouble();
-          }
-        }
-      } catch (_) {
-        reviewStatusKnown = false;
-      }
-
-      return reservationRows.map((row) {
-        final reservationId = (row['id'] ?? '').toString();
-
-        return _reservationFromDatabase({
-          ...row,
-          '_is_reviewed':
-              reviewedReservationIds.contains(reservationId),
-          '_review_rating': ratingByReservation[reservationId],
-          '_review_status_known': reviewStatusKnown,
-        });
-      }).toList();
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível carregar as reservas: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Não foi possível carregar as reservas: $e',
-      );
-    }
-  }
-
-  // ============================================================
-  // RESERVAS DA FARMÁCIA
-  // ============================================================
-
-  Future<List<ReservationModel>> getAllReservationsForPharmacy({
-    String? pharmacyName,
-  }) async {
-    try {
-      // Aguarda a recuperação da sessão antes de chamar a RPC.
-      await _requirePharmacyUser();
-
-      // A RPC é a fonte principal e aplica a autorização no servidor.
-      // Se falhar, não se tenta consultar reservas por outra via.
-      final rpcResult = await _client.rpc('listar_reservas_farmacia');
-
-      if (rpcResult is! List) {
-        throw Exception(
-          'O Supabase devolveu um formato inesperado para as reservas.',
-        );
-      }
-
-      final reservationRows = rpcResult
-          .whereType<Map>()
-          .map((row) => Map<String, dynamic>.from(row))
-          .toList();
-
-      if (reservationRows.isEmpty) {
-        return <ReservationModel>[];
-      }
-
-      final pharmacyIds = reservationRows
-          .map((row) => row['farmacia_id']?.toString() ?? '')
-          .where((id) => id.isNotEmpty)
-          .toSet()
-          .toList();
-
-      final medicineIds = reservationRows
-          .map((row) => row['medicamento_id']?.toString() ?? '')
-          .where((id) => id.isNotEmpty)
-          .toSet()
-          .toList();
-
-      // O enriquecimento é complementar: nenhuma destas consultas
-      // pode impedir a apresentação das reservas já obtidas pela RPC.
-      final pharmacyNames = <String, String>{};
-      final medicineNames = <String, String>{};
-      final medicineImages = <String, String?>{};
-
-      if (pharmacyIds.isNotEmpty) {
-        try {
-          final response = await _client
-              .from('farmacias')
-              .select('id, nome')
-              .inFilter('id', pharmacyIds);
-
-          for (final row in List<Map<String, dynamic>>.from(response)) {
-            final id = (row['id'] ?? '').toString();
-            final name = (row['nome'] ?? '').toString();
-
-            if (id.isNotEmpty && name.trim().isNotEmpty) {
-              pharmacyNames[id] = name;
-            }
-          }
-        } catch (_) {
-          // Mantém as reservas mesmo sem conseguir obter o nome.
-        }
-      }
-
-      if (medicineIds.isNotEmpty) {
-        try {
-          final response = await _client
-              .from('medicamentos')
-              .select('id, nome_medicamento, imagem_url')
-              .inFilter('id', medicineIds);
-
-          for (final row in List<Map<String, dynamic>>.from(response)) {
-            final id = (row['id'] ?? '').toString();
-            if (id.isEmpty) continue;
-
-            final name = (row['nome_medicamento'] ?? '').toString();
-            final imageUrl = row['imagem_url']?.toString().trim();
-
-            if (name.trim().isNotEmpty) {
-              medicineNames[id] = name;
-            }
-
-            medicineImages[id] =
-                imageUrl == null || imageUrl.isEmpty ? null : imageUrl;
-          }
-        } catch (_) {
-          // Mantém as reservas mesmo sem nome/imagem do medicamento.
-        }
-      }
-
-      final reservations = reservationRows.map((row) {
-        final pharmacyId = (row['farmacia_id'] ?? '').toString();
-        final medicineId = (row['medicamento_id'] ?? '').toString();
-
-        // Preserva relações caso a RPC venha a devolvê-las.
-        final pharmacyValue = row['farmacias'];
-        final medicineValue = row['medicamentos'];
-
-        final pharmacyData = pharmacyValue is Map
-            ? Map<String, dynamic>.from(pharmacyValue)
-            : <String, dynamic>{};
-
-        final medicineData = medicineValue is Map
-            ? Map<String, dynamic>.from(medicineValue)
-            : <String, dynamic>{};
-
-        final rpcPharmacyName =
-            (pharmacyData['nome'] ?? '').toString().trim();
-        final rpcMedicineName =
-            (medicineData['nome_medicamento'] ?? '').toString().trim();
-        final rpcImageUrl = medicineData['imagem_url']?.toString().trim();
-
-        pharmacyData['nome'] = rpcPharmacyName.isNotEmpty
-            ? rpcPharmacyName
-            : (pharmacyNames[pharmacyId] ?? '');
-
-        medicineData['nome_medicamento'] = rpcMedicineName.isNotEmpty
-            ? rpcMedicineName
-            : (medicineNames[medicineId] ?? '');
-
-        medicineData['imagem_url'] =
-            rpcImageUrl != null && rpcImageUrl.isNotEmpty
-                ? rpcImageUrl
-                : medicineImages[medicineId];
-
-        return _reservationFromDatabase({
-          ...row,
-          'farmacias': pharmacyData,
-          'medicamentos': medicineData,
-        });
-      }).toList();
-
-      if (pharmacyName != null && pharmacyName.trim().isNotEmpty) {
-        final normalizedName = pharmacyName.trim().toLowerCase();
-
-        return reservations
-            .where(
-              (reservation) =>
-                  reservation.pharmacyName.trim().toLowerCase() ==
-                  normalizedName,
-            )
-            .toList();
-      }
-
-      return reservations;
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'O Supabase não conseguiu carregar as reservas da farmácia: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Não foi possível carregar as reservas da farmácia: $e',
-      );
-    }
-  }
-
-  Future<ReservationModel> createReservation({
-    required String userId,
-    required String medicineId,
-    required String pharmacyId,
-    required bool prescriptionUploaded,
-    String? prescriptionPath,
-  }) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'É necessário iniciar sessão para efectuar uma reserva.',
-      );
-    }
-
-    if (currentUser.id != userId) {
-      throw Exception(
-        'O utilizador autenticado não corresponde ao utilizador da reserva.',
-      );
-    }
-
-    if (medicineId.trim().isEmpty ||
-        pharmacyId.trim().isEmpty) {
-      throw ArgumentError(
-        'O medicamento e a farmácia devem ser identificados.',
-      );
-    }
-
-    if (prescriptionUploaded ||
-        (prescriptionPath != null &&
-            prescriptionPath.trim().isNotEmpty)) {
-      throw UnsupportedError(
-        _prescriptionUnavailableMessage,
-      );
-    }
-
-    try {
-      final rpcResult = await _client.rpc(
-        'criar_reserva',
-        params: {
-          'p_medicamento_id': medicineId.trim(),
-          'p_farmacia_id': pharmacyId.trim(),
-          'p_receita_enviada': false,
-          'p_url_foto_receita': null,
-        },
-      );
-
-      final createdReservation = _mapFromRpcResult(rpcResult);
-
-      final reservationId =
-          createdReservation?['id']?.toString();
-
-      if (reservationId == null || reservationId.isEmpty) {
-        throw Exception(
-          'O Supabase não devolveu o identificador da reserva criada.',
-        );
-      }
-
-      final response = await _client
-          .from('reservas')
-          .select(_reservationSelect)
-          .eq('id', reservationId)
-          .eq('user_id', currentUser.id)
-          .single();
-
-      return _reservationFromDatabase(
-        Map<String, dynamic>.from(response),
-      );
-    } catch (e) {
-      throw Exception(
-        'Não foi possível criar a reserva: $e',
-      );
-    }
-  }
-
-  Map<String, dynamic>? _mapFromRpcResult(dynamic result) {
-    if (result is Map) {
-      return Map<String, dynamic>.from(result);
-    }
-
-    if (result is List &&
-        result.isNotEmpty &&
-        result.first is Map) {
-      return Map<String, dynamic>.from(result.first as Map);
-    }
-
-    return null;
-  }
-
-  DateTime? _dateTimeFromDatabase(dynamic value) {
-    if (value == null) return null;
-    if (value is DateTime) return value;
-
-    final text = value.toString().trim();
-
-    if (text.isEmpty) return null;
-
-    return DateTime.tryParse(text);
-  }
-
-  ReservationModel _reservationFromDatabase(
-    Map<String, dynamic> row,
-  ) {
-    final medicineValue = row['medicamentos'];
-    final pharmacyValue = row['farmacias'];
-
-    final medicine = medicineValue is Map
-        ? Map<String, dynamic>.from(medicineValue)
-        : <String, dynamic>{};
-
-    final pharmacy = pharmacyValue is Map
-        ? Map<String, dynamic>.from(pharmacyValue)
-        : <String, dynamic>{};
-
-    final price = row['preco_kwanza'];
-
-    final rawImageUrl =
-        medicine['imagem_url']?.toString().trim();
-
-    return ReservationModel(
-      id: (row['id'] ?? '').toString(),
-      medicineName:
-          (medicine['nome_medicamento'] ?? '').toString(),
-      medicineImageUrl:
-          rawImageUrl == null || rawImageUrl.isEmpty
-              ? null
-              : rawImageUrl,
-      pharmacyId: (row['farmacia_id'] ?? '').toString(),
-      pharmacyName: (pharmacy['nome'] ?? '').toString(),
-      pickupCode: (row['codigo_reserva'] ?? '').toString(),
-      totalPriceKz: price is num ? price.toDouble() : 0.0,
-      reservationDate: (row['criado_em'] ?? '').toString(),
-      expiryDate: (row['expira_em'] ?? '').toString(),
-      status: (row['status'] ?? 'Aguardando confirmação').toString(),
-      prescriptionUploaded: row['receita_enviada'] == true,
-      isReviewed: row['_is_reviewed'] == true,
-      reviewStatusKnown: row['_review_status_known'] is bool
-          ? row['_review_status_known'] as bool
-          : true,
-      reviewRating: row['_review_rating'] is num
-          ? (row['_review_rating'] as num).toDouble()
-          : null,
-      metodoPagamento: row['metodo_pagamento']?.toString(),
-      clienteConfirmouPagamentoEm:
-          _dateTimeFromDatabase(
-        row['cliente_confirmou_pagamento_em'],
-      ),
-      farmaciaConfirmouPagamentoEm:
-          _dateTimeFromDatabase(
-        row['farmacia_confirmou_pagamento_em'],
-      ),
-      qrValidadoEm:
-          _dateTimeFromDatabase(row['qr_validado_em']),
-      receitaAutorizada:
-          row['receita_autorizada'] is bool
-              ? row['receita_autorizada'] as bool
-              : null,
-      receitaVerificadaEm:
-          _dateTimeFromDatabase(
-        row['receita_verificada_em'],
-      ),
-    );
-  }
-
-  Future<ReservationModel> _reloadReservation(
-    String reservationId,
-  ) async {
-    final response = await _client
-        .from('reservas')
-        .select(_reservationSelect)
-        .eq('id', reservationId)
-        .single();
-
-    return _reservationFromDatabase(
-      Map<String, dynamic>.from(response),
-    );
-  }
-
-  // ============================================================
-  // CONFIRMAÇÃO DE PAGAMENTO — CLIENTE
-  // ============================================================
-
-  Future<ReservationModel> clienteConfirmarPagamento({
-    required String reservationId,
-  }) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão para confirmar a compra.',
-      );
-    }
-
-    if (reservationId.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador da reserva é obrigatório.',
-      );
-    }
-
-    try {
-      // A RPC devolve a linha actualizada em JSONB. Guardamos
-      // essa resposta para não confundir uma falha do SELECT
-      // posterior com uma falha da confirmação já executada.
-      final rpcResult = await _client.rpc(
-        'cliente_confirmar_pagamento',
-        params: {
-          'p_reserva_id': reservationId.trim(),
-        },
-      );
-
-      final updatedReservation = _mapFromRpcResult(rpcResult);
-      final returnedId = updatedReservation?['id']?.toString();
-
-      if (updatedReservation == null ||
-          returnedId != reservationId.trim()) {
-        throw Exception(
-          'O Supabase não devolveu os dados actualizados da reserva.',
-        );
-      }
-
-      // Preferimos devolver a reserva completa, incluindo medicamento
-      // e farmácia. Se apenas esta leitura falhar, usamos a linha
-      // confirmada pela RPC, sem repetir a operação no servidor.
-      try {
-        return await _reloadReservation(reservationId.trim());
-      } catch (_) {
-        return _reservationFromDatabase(updatedReservation);
-      }
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível confirmar a compra do cliente: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao confirmar a compra do cliente: $e',
-      );
-    }
-  }
-
-  // ============================================================
-  // CONFIRMAÇÃO DE PAGAMENTO — FARMÁCIA
-  // ============================================================
-
-  Future<ReservationModel> farmaciaConfirmarPagamento({
-    required String reservationId,
-  }) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão com a conta da farmácia para confirmar a venda.',
-      );
-    }
-
-    if (reservationId.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador da reserva é obrigatório.',
-      );
-    }
-
-    try {
-      // A RPC devolve a linha actualizada em JSONB. Guardamos
-      // essa resposta para não confundir uma falha do SELECT
-      // posterior com uma falha da confirmação já executada.
-      final rpcResult = await _client.rpc(
-        'farmacia_confirmar_pagamento',
-        params: {
-          'p_reserva_id': reservationId.trim(),
-        },
-      );
-
-      final updatedReservation = _mapFromRpcResult(rpcResult);
-      final returnedId = updatedReservation?['id']?.toString();
-
-      if (updatedReservation == null ||
-          returnedId != reservationId.trim()) {
-        throw Exception(
-          'O Supabase não devolveu os dados actualizados da reserva.',
-        );
-      }
-
-      // Preferimos devolver a reserva completa, incluindo medicamento
-      // e farmácia. Se apenas esta leitura falhar, usamos a linha
-      // confirmada pela RPC, sem repetir a operação no servidor.
-      try {
-        return await _reloadReservation(reservationId.trim());
-      } catch (_) {
-        return _reservationFromDatabase(updatedReservation);
-      }
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível confirmar a venda da farmácia: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao confirmar a venda da farmácia: $e',
-      );
-    }
-  }
-
-  // ============================================================
-  // CONFIRMAÇÃO DO LEVANTAMENTO
-  // ============================================================
-
-  Future<void> confirmarLevantamento(
-    String reservationId,
-  ) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão com a conta da farmácia para confirmar o levantamento.',
-      );
-    }
-
-    if (reservationId.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador da reserva é obrigatório.',
-      );
-    }
-
-    try {
-      await _client.rpc(
-        'confirmar_levantamento',
-        params: {
-          'p_reserva_id': reservationId.trim(),
-        },
-      );
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível confirmar o levantamento: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao comunicar com o Supabase: $e',
-      );
-    }
-  }
-
-  // ============================================================
-  // VALIDAÇÃO DO CÓDIGO DE LEVANTAMENTO
-  // ============================================================
-
-  Future<ReservationModel?> validateReservationByQrCode(
-    String code,
-  ) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão com a conta da farmácia para validar a reserva.',
-      );
-    }
-
-    final normalizedCode = code.trim().toUpperCase();
-
-    if (normalizedCode.isEmpty) {
-      throw ArgumentError(
-        'O código de levantamento é obrigatório.',
-      );
-    }
-
-    try {
-      final result = await _client.rpc(
-        'confirmar_levantamento_por_codigo',
-        params: {
-          'p_codigo_reserva': normalizedCode,
-        },
-      );
-
-      if (result is! Map) {
-        throw Exception(
-          'O Supabase devolveu uma resposta inesperada.',
-        );
-      }
-
-      return _reservationFromDatabase(
-        Map<String, dynamic>.from(result),
-      );
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível validar o levantamento: ${e.message}',
-      );
-    } catch (e) {
-      if (e is ArgumentError || e is Exception) {
-        rethrow;
-      }
-
-      throw Exception(
-        'Falha ao comunicar com o Supabase: $e',
-      );
-    }
-  }
-
-  // ============================================================
-  // PERFIL DO UTILIZADOR
-  // ============================================================
-
-  Future<UserModel?> getUserProfile(String userId) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null || currentUser.id != userId) {
-      throw Exception(
-        'Só podes consultar o perfil da conta autenticada.',
-      );
-    }
-
-    try {
-      final response = await _client
-          .from('profiles')
-          .select(
-            'id, email, full_name, phone, province, district, '
-            'insurance_provider, role, pharmacy_name, avatar_path',
-          )
-          .eq('id', currentUser.id)
-          .maybeSingle();
-
-      if (response == null) return null;
-
-      return UserModel.fromJson(
-        Map<String, dynamic>.from(response),
-      );
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível carregar o perfil: ${e.message}',
-      );
-    }
-  }
-
-  Future<void> upsertUserProfile(UserModel user) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null || currentUser.id != user.id) {
-      throw Exception(
-        'Só podes actualizar o perfil do utilizador autenticado.',
-      );
-    }
-
-    try {
-      final existingProfile = await _client
-          .from('profiles')
-          .select('id')
-          .eq('id', currentUser.id)
-          .maybeSingle();
-
-      if (existingProfile == null) {
-        throw Exception(
-          'O perfil não existe na base de dados. '
-          'Verifica o trigger de criação de perfis no Supabase.',
-        );
-      }
-
-      await _client
-          .from('profiles')
-          .update(user.toEditableProfileJson())
-          .eq('id', currentUser.id);
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível actualizar o perfil: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao actualizar o perfil: $e',
-      );
-    }
-  }
-
-  // ============================================================
-  // OPERAÇÕES AINDA NÃO SUPORTADAS
-  // ============================================================
-
-  Never _unsupported(String operation) {
-    throw UnsupportedError(
-      '$operation ainda não está disponível através de uma RPC confirmada.',
-    );
-  }
-
-  Future<void> updatePharmacySubscription({
-    required String pharmacyId,
-    required String status,
-    DateTime? nextDueDate,
-  }) async {
-    _unsupported(
-      'Actualização directa da subscrição da farmácia',
-    );
-  }
-
-  // ============================================================
-  // PAGAMENTOS DAS FARMÁCIAS
-  // ============================================================
-
-  Future<void> submitPharmacyPayment(
-    PharmacyPaymentModel payment,
-  ) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão para registar o pagamento.',
-      );
-    }
-
-    if (payment.paymentMethod.trim().isEmpty ||
-        payment.proofUrl == null ||
-        payment.proofUrl!.trim().isEmpty ||
-        payment.periodMonths < 1) {
-      throw ArgumentError(
-        'O método de pagamento, o comprovativo e o período são obrigatórios.',
-      );
-    }
-
-    try {
-      final result = await _client.rpc(
-        'farclik_registar_pagamento_farmacia',
-        params: {
-          'p_payment_method': payment.paymentMethod.trim(),
-          'p_reference_number': payment.referenceNumber?.trim(),
-          'p_proof_url': payment.proofUrl!.trim(),
-          'p_notes': payment.notes?.trim(),
-          'p_period_months': payment.periodMonths,
-        },
-      );
-
-      final paymentId = result?.toString().trim() ?? '';
-
-      if (paymentId.isEmpty ||
-          paymentId.toLowerCase() == 'false' ||
-          paymentId.toLowerCase() == 'null') {
-        throw Exception(
-          'O Supabase não devolveu o identificador do pagamento.',
-        );
-      }
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'O Supabase não aceitou o registo do pagamento: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Não foi possível registar o pagamento: $e',
-      );
-    }
-  }
-
-  Future<List<PharmacyPaymentModel>> getAllPharmacyPayments() async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão para consultar os pagamentos.',
-      );
-    }
-
-    try {
-      final profile = await _client
-          .from('profiles')
-          .select('role')
-          .eq('id', currentUser.id)
-          .maybeSingle();
-
-      if (profile == null || profile['role'] != 'admin') {
-        throw Exception(
-          'Apenas administradores podem consultar todos os pagamentos.',
-        );
-      }
-
-      final response = await _client
-          .from('pharmacy_payments')
-          .select()
-          .order('created_at', ascending: false);
-
-      return List<Map<String, dynamic>>.from(response)
-          .map(PharmacyPaymentModel.fromJson)
-          .toList();
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível carregar os pagamentos: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao consultar os pagamentos: $e',
-      );
-    }
-  }
-
-  Future<void> approvePharmacyPayment({
-    required String paymentId,
-    required String pharmacyId,
-    int periodMonths = 1,
-  }) async {
-    if (paymentId.trim().isEmpty ||
-        pharmacyId.trim().isEmpty ||
-        periodMonths < 1) {
-      throw ArgumentError(
-        'Os dados de aprovação do pagamento são inválidos.',
-      );
-    }
-
-    if (_client.auth.currentUser == null) {
-      throw Exception(
-        'Inicia sessão com a conta de administrador.',
-      );
-    }
-
-    try {
-      final result = await _client.rpc(
-        'farclik_aprovar_pagamento_farmacia',
-        params: {
-          'p_payment_id': paymentId.trim(),
-          'p_pharmacy_id': pharmacyId.trim(),
-          'p_period_months': periodMonths,
-        },
-      );
-
-      if (result != true) {
-        throw Exception(
-          'O Supabase não confirmou a aprovação do pagamento.',
-        );
-      }
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível aprovar o pagamento: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao aprovar o pagamento: $e',
-      );
-    }
-  }
-
-  Future<void> rejectPharmacyPayment(
-    String paymentId,
-    String? notes,
-  ) async {
-    if (paymentId.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador do pagamento é obrigatório.',
-      );
-    }
-
-    if (_client.auth.currentUser == null) {
-      throw Exception(
-        'Inicia sessão com a conta de administrador.',
-      );
-    }
-
-    try {
-      final normalizedNotes = notes?.trim();
-
-      final result = await _client.rpc(
-        'farclik_rejeitar_pagamento_farmacia',
-        params: {
-          'p_payment_id': paymentId.trim(),
-          'p_notes': normalizedNotes == null ||
-                  normalizedNotes.isEmpty
-              ? null
-              : normalizedNotes,
-        },
-      );
-
-      if (result != true) {
-        throw Exception(
-          'O Supabase não confirmou a rejeição do pagamento.',
-        );
-      }
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível rejeitar o pagamento: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao rejeitar o pagamento: $e',
-      );
-    }
-  }
-
-  // ============================================================
-  // FARMÁCIAS E FARMÁCIA DO PROPRIETÁRIO AUTENTICADO
-  // ============================================================
-
-  Future<List<PharmacyModel>> getPharmacies({
-    String? province,
-    bool? only24h,
-  }) async {
-    if (only24h == true) {
-      throw UnsupportedError(
-        'O filtro de farmácias abertas 24 horas ainda não está '
-        'suportado pela estrutura actual da tabela.',
-      );
-    }
-
-    try {
-      var request = _client.from('farmacias').select(
-            'id, nome, provincia, municipio, bairro, endereco, '
-            'telefone, aberta_agora, avaliacao, foto_url, '
-            'latitude, longitude',
-          );
-
-      if (province != null && province.trim().isNotEmpty) {
-        request = request.eq('provincia', province.trim());
-      }
-
-      final response = await request.order('nome');
-
-      return List<Map<String, dynamic>>.from(response)
-          .map(PharmacyModel.fromJson)
-          .toList();
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível carregar as farmácias: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao consultar as farmácias: $e',
-      );
-    }
-  }
-
-  Future<PharmacyModel?> getOwnedPharmacy() async {
-    try {
-      final currentUser = await _requirePharmacyUser();
-
-      final response = await _client
-          .from('farmacias')
-          .select(
-            'id, nome, provincia, municipio, bairro, endereco, '
-            'telefone, aberta_agora, avaliacao, foto_url, '
-            'latitude, longitude, subscription_status, '
-            'trial_ends_at, payment_due_date, monthly_fee, '
-            'last_payment_at',
-          )
-          .eq('owner_user_id', currentUser.id)
-          .maybeSingle();
-
-      if (response == null) return null;
-
-      return PharmacyModel.fromJson(
-        Map<String, dynamic>.from(response),
-      );
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível consultar a farmácia associada: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao consultar a farmácia: $e',
-      );
-    }
-  }
-
-  // ============================================================
-  // GESTÃO DE MEDICAMENTOS — RPCs SUPABASE
-  // ============================================================
-
-  Future<void> addMedicine(
-    MedicineModel medicine, {
-    XFile? image,
-  }) async {
-    if (_client.auth.currentUser == null) {
-      throw Exception(
-        'A sessão expirou. Inicia sessão novamente para guardar o medicamento.',
-      );
-    }
-
-    if (medicine.name.trim().isEmpty) {
-      throw ArgumentError(
-        'O nome do medicamento é obrigatório.',
-      );
-    }
-
-    if (!medicine.priceKz.isFinite ||
-        medicine.priceKz < 0 ||
-        medicine.stockQuantity < 0) {
-      throw ArgumentError(
-        'O preço e o stock devem ser valores válidos e não negativos.',
-      );
-    }
-
-    String? uploadedImageUrl;
-    var rpcStarted = false;
-
-    try {
-      final pharmacy = await getOwnedPharmacy().timeout(
-        const Duration(seconds: 15),
-        onTimeout: () {
-          throw TimeoutException(
-            'A consulta da farmácia excedeu 15 segundos.',
-          );
-        },
-      );
-
-      if (pharmacy == null || pharmacy.id.trim().isEmpty) {
-        throw Exception(
-          'Esta conta não tem uma farmácia associada. '
-          'Confirma se a farmácia foi aprovada e associada à tua conta.',
-        );
-      }
-
-      if (image != null) {
-        uploadedImageUrl = await _uploadMedicineImage(
-          image: image,
-          pharmacyId: pharmacy.id,
-        );
-      }
-
-      // A partir deste ponto, a RPC pode concluir no servidor
-      // mesmo que a aplicação não receba a resposta.
-      rpcStarted = true;
-
-      final result = await _client
-          .rpc(
-            'farclik_criar_medicamento_com_imagem',
-            params: {
-              'p_nome_medicamento': medicine.name.trim(),
-              'p_preco_kwanza': medicine.priceKz,
-              'p_quantidade_stock': medicine.stockQuantity,
-              'p_receita_obrigatoria':
-                  medicine.requiresPrescription,
-              'p_imagem_url': uploadedImageUrl,
-            },
-          )
-          .timeout(
-            const Duration(seconds: 20),
-            onTimeout: () {
-              throw TimeoutException(
-                'O Supabase não respondeu à gravação em 20 segundos.',
-              );
-            },
-          );
-
-      final createdId = result?.toString().trim() ?? '';
-
-      if (createdId.isEmpty ||
-          createdId.toLowerCase() == 'false' ||
-          createdId.toLowerCase() == 'null') {
-        throw Exception(
-          'O Supabase não devolveu o identificador do medicamento criado.',
-        );
-      }
-    } on TimeoutException {
-      if (!rpcStarted) {
-        await _removeUploadedMedicineImage(uploadedImageUrl);
-      }
-      rethrow;
-    } on PostgrestException catch (e) {
-      if (!rpcStarted) {
-        await _removeUploadedMedicineImage(uploadedImageUrl);
-      }
-
-      throw Exception(
-        'O Supabase recusou a criação do medicamento: ${e.message}',
-      );
-    } catch (e) {
-      if (!rpcStarted) {
-        await _removeUploadedMedicineImage(uploadedImageUrl);
-      }
-
-      throw Exception(
-        'Não foi possível criar o medicamento: $e',
-      );
-    }
-  }
-
-  Future<void> updateMedicine(
-    MedicineModel medicine, {
-    XFile? image,
-  }) async {
-    if (medicine.id.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador do medicamento é obrigatório.',
-      );
-    }
-
-    if (medicine.name.trim().isEmpty ||
-        !medicine.priceKz.isFinite ||
-        medicine.priceKz < 0) {
-      throw ArgumentError(
-        'O nome e o preço do medicamento devem ser válidos.',
-      );
-    }
-
-    String? uploadedImageUrl;
-    String? oldImageUrl;
-    var rpcStarted = false;
-
-    try {
-      if (_client.auth.currentUser == null) {
-        throw Exception(
-          'A sessão expirou. Inicia sessão novamente.',
-        );
-      }
-
-      final pharmacy = await getOwnedPharmacy();
-
-      if (pharmacy == null || pharmacy.id.trim().isEmpty) {
-        throw Exception(
-          'Esta conta não tem uma farmácia associada.',
-        );
-      }
-
-      // Confirma que o medicamento pertence à farmácia autenticada
-      // e recupera a imagem actualmente guardada.
-      final existingMedicine = await _client
-          .from('medicamentos')
-          .select('imagem_url')
-          .eq('id', medicine.id.trim())
-          .eq('farmacia_id', pharmacy.id.trim())
-          .maybeSingle();
-
-      if (existingMedicine == null) {
-        throw Exception(
-          'O medicamento não existe ou não pertence à tua farmácia.',
-        );
-      }
-
-      oldImageUrl =
-          existingMedicine['imagem_url']?.toString().trim();
-
-      if (image != null) {
-        uploadedImageUrl = await _uploadMedicineImage(
-          image: image,
-          pharmacyId: pharmacy.id,
-        );
-      }
-
-      // A partir daqui, não eliminar a imagem nova em caso de
-      // erro de comunicação: a RPC pode ter sido concluída.
-      rpcStarted = true;
-
-      final result = await _client.rpc(
-        'farclik_editar_medicamento_com_imagem',
-        params: {
-          'p_medicamento_id': medicine.id.trim(),
-          'p_nome_medicamento': medicine.name.trim(),
-          'p_preco_kwanza': medicine.priceKz,
-          'p_receita_obrigatoria':
-              medicine.requiresPrescription,
-          'p_atualizar_imagem': image != null,
-          'p_imagem_url': uploadedImageUrl,
-        },
-      );
-
-      if (result != true) {
-        // Resultado false explícito: a RPC não confirmou a edição.
-        await _removeUploadedMedicineImage(uploadedImageUrl);
-
-        throw Exception(
-          'O Supabase não confirmou a edição do medicamento.',
-        );
-      }
-
-      // Só remove a imagem antiga depois da confirmação da RPC.
-      if (image != null &&
-          oldImageUrl != null &&
-          oldImageUrl.isNotEmpty &&
-          oldImageUrl != uploadedImageUrl) {
-        await _removeUploadedMedicineImage(oldImageUrl);
-      }
-    } on PostgrestException catch (e) {
-      if (!rpcStarted) {
-        await _removeUploadedMedicineImage(uploadedImageUrl);
-      }
-
-      throw Exception(
-        'Não foi possível editar o medicamento: ${e.message}',
-      );
-    } catch (e) {
-      if (!rpcStarted) {
-        await _removeUploadedMedicineImage(uploadedImageUrl);
-      }
-
-      rethrow;
-    }
-  }
-
-  Future<void> updateMedicineStock(
-    String medicineId,
-    int newStock,
-    bool inStock,
-  ) async {
-    if (medicineId.trim().isEmpty || newStock < 0) {
-      throw ArgumentError(
-        'O identificador do medicamento e o stock devem ser válidos.',
-      );
-    }
-
-    if (inStock != (newStock > 0)) {
-      throw ArgumentError(
-        'O estado de disponibilidade deve corresponder à quantidade em stock.',
-      );
-    }
-
-    try {
-      final result = await _client.rpc(
-        'farclik_atualizar_stock',
-        params: {
-          'p_medicamento_id': medicineId.trim(),
-          'p_quantidade_stock': newStock,
-        },
-      );
-
-      if (result != true) {
-        throw Exception(
-          'O Supabase não confirmou a actualização do stock.',
-        );
-      }
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível actualizar o stock: ${e.message}',
-      );
-    }
-  }
-
-  Future<void> updateMedicinePrice(
-    String medicineId,
-    double newPrice,
-  ) async {
-    if (medicineId.trim().isEmpty ||
-        !newPrice.isFinite ||
-        newPrice < 0) {
-      throw ArgumentError(
-        'O identificador do medicamento e o preço devem ser válidos.',
-      );
-    }
-
-    try {
-      final result = await _client.rpc(
-        'farclik_atualizar_preco',
-        params: {
-          'p_medicamento_id': medicineId.trim(),
-          'p_preco_kwanza': newPrice,
-        },
-      );
-
-      if (result != true) {
-        throw Exception(
-          'O Supabase não confirmou a actualização do preço.',
-        );
-      }
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível actualizar o preço: ${e.message}',
-      );
-    }
-  }
-
-  Future<void> deleteMedicine(String medicineId) async {
-    if (medicineId.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador do medicamento é obrigatório.',
-      );
-    }
-
-    try {
-      final result = await _client.rpc(
-        'farclik_remover_medicamento',
-        params: {
-          'p_medicamento_id': medicineId.trim(),
-        },
-      );
-
-      if (result != true) {
-        throw Exception(
-          'O Supabase não confirmou a remoção do medicamento.',
-        );
-      }
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível remover o medicamento: ${e.message}',
-      );
-    }
-  }
-
-  // ============================================================
-  // RESERVAS
-  // ============================================================
-
-  Future<void> updateReservationStatus(
-    String reservationId,
-    String newStatus,
-  ) async {
-    _unsupported(
-      'Actualização do estado da reserva. '
-      'A política RLS actual não permite esta operação.',
-    );
-  }
-
-  // ============================================================
-  // RECEITAS MÉDICAS
-  // ============================================================
-
-  Future<List<PrescriptionModel>> getPrescriptionsForPharmacy() async {
-    _unsupported('Consulta de receitas médicas');
-  }
-
-  Future<void> updatePrescriptionStatus(
-    String prescriptionId,
-    String status,
-    String? notes,
-  ) async {
-    _unsupported(
-      'Actualização do estado das receitas médicas',
-    );
-  }
-
-  // ============================================================
-  // AVALIAÇÕES
-  // ============================================================
-
-  Future<void> submitReview(ReviewModel review) async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão para submeter uma avaliação.',
-      );
-    }
-
-    if (review.reservationId.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador da reserva é obrigatório.',
-      );
-    }
-
-    if (!review.pharmacyRating.isFinite ||
-        review.pharmacyRating < 1 ||
-        review.pharmacyRating > 5 ||
-        !review.appRating.isFinite ||
-        review.appRating < 1 ||
-        review.appRating > 5) {
-      throw ArgumentError(
-        'As avaliações devem estar entre 1 e 5.',
-      );
-    }
-
-    try {
-      await _client.rpc(
-        'farclik_submeter_avaliacao',
-        params: {
-          'p_reservation_id': review.reservationId.trim(),
-          'p_pharmacy_rating': review.pharmacyRating,
-          'p_pharmacy_comment': review.pharmacyComment,
-          'p_app_rating': review.appRating,
-          'p_app_comment': review.appComment,
-        },
-      );
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'O Supabase não aceitou a avaliação: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Não foi possível submeter a avaliação: $e',
-      );
-    }
-  }
-
-  Future<List<ReviewModel>> getReviewsForPharmacy(
-    String pharmacyId,
-  ) async {
-    if (pharmacyId.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador da farmácia é obrigatório.',
-      );
-    }
-
-    try {
-      final response = await _client
-          .from('avaliacoes')
-          .select()
-          .eq('pharmacy_id', pharmacyId.trim())
-          .order('created_at', ascending: false);
-
-      return List<Map<String, dynamic>>.from(response)
-          .map(ReviewModel.fromJson)
-          .toList();
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível carregar as avaliações da farmácia: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao consultar as avaliações da farmácia: $e',
-      );
-    }
-  }
-
-  Future<List<ReviewModel>> getAllReviews() async {
-    final currentUser = _client.auth.currentUser;
-
-    if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão para consultar as avaliações.',
-      );
-    }
-
-    try {
-      // Esta operação destina-se ao painel administrativo.
-      final profile = await _client
-          .from('profiles')
-          .select('role')
-          .eq('id', currentUser.id)
-          .maybeSingle();
-
-      if (profile == null || profile['role'] != 'admin') {
-        throw Exception(
-          'Apenas administradores podem consultar todas as avaliações.',
-        );
-      }
-
-      final response = await _client
-          .from('avaliacoes')
-          .select()
-          .order('created_at', ascending: false);
-
-      return List<Map<String, dynamic>>.from(response)
-          .map(ReviewModel.fromJson)
-          .toList();
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível carregar as avaliações: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao consultar as avaliações: $e',
-      );
-    }
-  }
-
-  Future<void> moderateReview({
-    required String reviewId,
-    required String status,
-    String? note,
-  }) async {
-    if (_client.auth.currentUser == null) {
-      throw Exception(
-        'Inicia sessão com a conta de administrador.',
-      );
-    }
-
-    if (reviewId.trim().isEmpty) {
-      throw ArgumentError(
-        'O identificador da avaliação é obrigatório.',
-      );
-    }
-
-    if (status != 'approved' && status != 'rejected') {
-      throw ArgumentError(
-        'O estado de moderação deve ser approved ou rejected.',
-      );
-    }
-
-    try {
-      final result = await _client.rpc(
-        'farclik_moderar_avaliacao',
-        params: {
-          'p_review_id': reviewId.trim(),
-          'p_status': status,
-          'p_note': note?.trim().isEmpty == true
-              ? null
-              : note?.trim(),
-        },
-      );
-
-      if (result != true) {
-        throw Exception(
-          'O Supabase não confirmou a moderação da avaliação.',
-        );
-      }
-    } on PostgrestException catch (e) {
-      throw Exception(
-        'Não foi possível moderar a avaliação: ${e.message}',
-      );
-    } catch (e) {
-      throw Exception(
-        'Falha ao moderar a avaliação: $e',
-      );
-    }
-  }
-
-  // ignore: unused_element
-  Future<void> _updatePharmacyAverageRating(
-    String pharmacyId,
-  ) async {
-    // O recálculo é executado internamente pelas funções
-    // farclik_submeter_avaliacao e farclik_moderar_avaliacao.
-    // Não chamar directamente a função protegida no Flutter.
-    throw UnsupportedError(
-      'A média da farmácia é recalculada automaticamente pelo Supabase.',
-    );
-  }
-
-  // ============================================================
-  // NOTIFICAÇÕES ADMINISTRATIVAS
-  // ============================================================
-
-  Future<List<AdminNotificationModel>> getAdminNotifications() async {
-    _unsupported(
-      'Consulta de notificações administrativas',
-    );
-  }
-
-  Future<void> markAdminNotificationRead(
-    String notificationId,
-  ) async {
-    _unsupported(
-      'Marcação de notificações administrativas',
-    );
-  }
+import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../../../core/constants/app_colors.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../pharmacies/domain/pharmacy_model.dart';
+import '../../../pharmacies/domain/pharmacy_payment_model.dart';
+import '../../../reviews/domain/review_model.dart';
+import '../../domain/admin_notification_model.dart';
+import '../providers/admin_subscription_provider.dart';
+import '../providers/admin_reviews_provider.dart';
+import '../widgets/admin_reviews_moderation_tab.dart';
+import '../widgets/admin_reviews_analytics_tab.dart';
+
+class AdminSubscriptionsScreen extends ConsumerStatefulWidget {
+  const AdminSubscriptionsScreen({super.key});
+
+  @override
+  ConsumerState<AdminSubscriptionsScreen> createState() =>
+      _AdminSubscriptionsScreenState();
 }
 
-// ============================================================
-// PROVIDER
-// ============================================================
+class _AdminSubscriptionsScreenState
+    extends ConsumerState<AdminSubscriptionsScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
 
-final supabaseDatabaseServiceProvider =
-    Provider<SupabaseDatabaseService>((ref) {
-  return SupabaseDatabaseService();
-});
+  String _selectedFilter = 'Todos';
+  String _searchQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 4, vsync: this);
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  void _showMessage(String message, {bool isError = false}) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? Colors.red.shade700 : null,
+      ),
+    );
+  }
+
+  String _operationMessage(String operation, String? error) {
+    if (error != null && error.trim().isNotEmpty) {
+      return '$operation. Atenção: alguns dados não foram actualizados. '
+          'Actualize o painel para confirmar.';
+    }
+    return operation;
+  }
+
+  String _formatKz(num value) {
+    return '${value.toStringAsFixed(0)} Kz';
+  }
+
+  // ============================================================
+  // TERMINAR SESSÃO
+  // ============================================================
+
+  Future<void> _logout() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Terminar sessão'),
+        content: const Text(
+          'Queres sair do painel de administração do FARCLIK?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Sair'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true || !mounted) return;
+
+    try {
+      await ref.read(authProvider.notifier).logout();
+
+      if (!mounted) return;
+      context.go('/login');
+    } catch (e) {
+      _showMessage(
+        'Não foi possível terminar a sessão: $e',
+        isError: true,
+      );
+    }
+  }
+
+  // ============================================================
+  // GERIR SUBSCRIÇÃO
+  // ============================================================
+
+  void _showChangeStatusDialog(PharmacyModel pharm) {
+    String selectedStatus = pharm.subscriptionStatus;
+    int extendMonths = 1;
+    bool isSaving = false;
+    String? dialogError;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return AlertDialog(
+              title: Text('Gerir Subscrição: ${pharm.name}'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Estado da Subscrição:',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedStatus,
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'trial',
+                        child: Text('Trial Gratuito (3 Meses)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'active',
+                        child: Text('Ativo (Mensalidade Paga)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'expired',
+                        child: Text('Expirado (Aguarda Pagamento)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'blocked',
+                        child: Text('Bloqueado (Acesso Suspenso)'),
+                      ),
+                    ],
+                    onChanged: isSaving
+                        ? null
+                        : (val) {
+                            if (val != null) {
+                              setModalState(() {
+                                selectedStatus = val;
+                                dialogError = null;
+                              });
+                            }
+                          },
+                  ),
+                  const SizedBox(height: 12),
+                  if (selectedStatus == 'active') ...[
+                    const Text(
+                      'Período de Renovação:',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    DropdownButtonFormField<int>(
+                      initialValue: extendMonths,
+                      items: const [
+                        DropdownMenuItem(
+                          value: 1,
+                          child: Text('1 Mês (15.000 Kz)'),
+                        ),
+                        DropdownMenuItem(
+                          value: 3,
+                          child: Text('3 Meses (45.000 Kz)'),
+                        ),
+                        DropdownMenuItem(
+                          value: 6,
+                          child: Text('6 Meses (90.000 Kz)'),
+                        ),
+                        DropdownMenuItem(
+                          value: 12,
+                          child: Text('12 Meses (180.000 Kz)'),
+                        ),
+                      ],
+                      onChanged: isSaving
+                          ? null
+                          : (val) {
+                              if (val != null) {
+                                setModalState(() {
+                                  extendMonths = val;
+                                });
+                              }
+                            },
+                    ),
+                  ],
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      dialogError!,
+                      style: const TextStyle(
+                        color: Colors.red,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSaving
+                      ? null
+                      : () => Navigator.pop(dialogContext),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          setModalState(() {
+                            isSaving = true;
+                            dialogError = null;
+                          });
+
+                          DateTime? newDueDate;
+
+                          if (selectedStatus == 'active') {
+                            newDueDate = DateTime.now().add(
+                              Duration(days: 30 * extendMonths),
+                            );
+                          } else if (selectedStatus == 'trial') {
+                            newDueDate = DateTime.now().add(
+                              const Duration(days: 90),
+                            );
+                          }
+
+                          try {
+                            final success = await ref
+                                .read(adminSubscriptionProvider.notifier)
+                                .setPharmacyStatus(
+                                  pharm.id,
+                                  selectedStatus,
+                                  customDueDate: newDueDate,
+                                );
+
+                            if (!mounted || !dialogContext.mounted) return;
+
+                            final currentState =
+                                ref.read(adminSubscriptionProvider);
+
+                            if (!success) {
+                              setModalState(() {
+                                isSaving = false;
+                                dialogError = currentState.error ??
+                                    'Não foi possível actualizar a subscrição.';
+                              });
+                              return;
+                            }
+
+                            Navigator.pop(dialogContext);
+
+                            _showMessage(
+                              _operationMessage(
+                                'Subscrição de ${pharm.name} actualizada.',
+                                currentState.error,
+                              ),
+                            );
+                          } catch (e) {
+                            setModalState(() {
+                              isSaving = false;
+                              dialogError = 'Erro ao guardar: $e';
+                            });
+                          }
+                        },
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Guardar Alterações'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // ============================================================
+  // VALIDAR COMPROVATIVO
+  // ============================================================
+
+  void _showProofDialog(PharmacyPaymentModel pay) {
+    int extendMonths = pay.periodMonths;
+    bool isProcessing = false;
+    String? dialogError;
+
+    final proofPath = pay.proofUrl?.trim() ?? '';
+    final isPdf = proofPath.toLowerCase().split('?').first.endsWith('.pdf');
+
+    // O comprovativo está num bucket privado: o caminho guardado na BD
+    // não é um URL público. O provider pede um URL temporário ao serviço.
+    final proofUrlFuture = ref
+        .read(adminSubscriptionProvider.notifier)
+        .createPaymentProofSignedUrl(proofPath);
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            Future<void> processPayment({required bool approve}) async {
+              if (isProcessing) return;
+
+              setModalState(() {
+                isProcessing = true;
+                dialogError = null;
+              });
+
+              try {
+                final notifier =
+                    ref.read(adminSubscriptionProvider.notifier);
+
+                final success = approve
+                    ? await notifier.approvePayment(
+                        pay.id,
+                        pay.pharmacyId,
+                        extendMonths,
+                      )
+                    : await notifier.rejectPayment(
+                        pay.id,
+                        'Comprovativo inválido ou valor incorreto',
+                      );
+
+                if (!mounted || !dialogContext.mounted) return;
+
+                final currentState =
+                    ref.read(adminSubscriptionProvider);
+
+                if (!success) {
+                  setModalState(() {
+                    isProcessing = false;
+                    dialogError = currentState.error ??
+                        'Não foi possível processar o pagamento.';
+                  });
+                  return;
+                }
+
+                Navigator.pop(dialogContext);
+
+                _showMessage(
+                  _operationMessage(
+                    approve
+                        ? 'Pagamento aprovado com sucesso.'
+                        : 'Comprovativo rejeitado.',
+                    currentState.error,
+                  ),
+                );
+              } catch (e) {
+                if (!dialogContext.mounted) return;
+                setModalState(() {
+                  isProcessing = false;
+                  dialogError = 'Erro ao processar o pagamento: $e';
+                });
+              }
+            }
+
+            return AlertDialog(
+              title: Text('Validar Comprovativo: ${pay.pharmacyName}'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Valor: ${pay.amount.toInt()} Kz',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.green,
+                      ),
+                    ),
+                    Text('Método: ${pay.paymentMethod}'),
+                    Text('Referência: ${pay.referenceNumber ?? 'N/A'}'),
+                    if (pay.notes != null) Text('Obs: ${pay.notes}'),
+                    const SizedBox(height: 12),
+                    FutureBuilder<String>(
+                      future: proofUrlFuture,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return const SizedBox(
+                            height: 150,
+                            child: Center(
+                              child: CircularProgressIndicator(),
+                            ),
+                          );
+                        }
+
+                        if (snapshot.hasError ||
+                            !snapshot.hasData ||
+                            snapshot.data!.trim().isEmpty) {
+                          return Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Colors.orange.shade50,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: Colors.orange.shade200,
+                              ),
+                            ),
+                            child: const Text(
+                              'Não foi possível carregar o comprovativo. '
+                              'Verifique o acesso ao ficheiro e tente novamente.',
+                            ),
+                          );
+                        }
+
+                        final signedUrl = snapshot.data!;
+
+                        if (isPdf) {
+                          return Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: Colors.red.shade50,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: Colors.red.shade100,
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                const Icon(
+                                  Icons.picture_as_pdf_rounded,
+                                  color: Colors.red,
+                                  size: 42,
+                                ),
+                                const SizedBox(height: 8),
+                                const Text(
+                                  'Comprovativo em formato PDF',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                OutlinedButton.icon(
+                                  onPressed: () async {
+                                    try {
+                                      final opened = await launchUrl(
+                                        Uri.parse(signedUrl),
+                                        mode: LaunchMode.externalApplication,
+                                      );
+                                      if (!opened && mounted) {
+                                        _showMessage(
+                                          'Não foi possível abrir o PDF. '
+                                          'Verifique se existe uma aplicação '
+                                          'compatível instalada.',
+                                          isError: true,
+                                        );
+                                      }
+                                    } catch (e) {
+                                      if (mounted) {
+                                        _showMessage(
+                                          'Erro ao abrir o comprovativo: $e',
+                                          isError: true,
+                                        );
+                                      }
+                                    }
+                                  },
+                                  icon: const Icon(Icons.open_in_new_rounded),
+                                  label: const Text('Abrir comprovativo PDF'),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Image.network(
+                            signedUrl,
+                            height: 220,
+                            width: double.infinity,
+                            fit: BoxFit.contain,
+                            loadingBuilder: (context, child, progress) {
+                              if (progress == null) return child;
+                              return const SizedBox(
+                                height: 150,
+                                child: Center(
+                                  child: CircularProgressIndicator(),
+                                ),
+                              );
+                            },
+                            errorBuilder: (context, error, stack) {
+                              return Container(
+                                height: 120,
+                                width: double.infinity,
+                                color: Colors.grey.shade200,
+                                alignment: Alignment.center,
+                                child: const Text(
+                                  'Não foi possível apresentar a imagem '
+                                  'do comprovativo.',
+                                  textAlign: TextAlign.center,
+                                ),
+                              );
+                            },
+                          ),
+                        );
+                      },
+                    ),
+                    if (dialogError != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        dialogError!,
+                        style: const TextStyle(
+                          color: Colors.red,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                OutlinedButton(
+                  onPressed: isProcessing
+                      ? null
+                      : () => processPayment(approve: false),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.red,
+                  ),
+                  child: const Text('Rejeitar'),
+                ),
+                FilledButton(
+                  onPressed: isProcessing
+                      ? null
+                      : () => processPayment(approve: true),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.green,
+                  ),
+                  child: isProcessing
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Aprovar'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // ============================================================
+  // ECRÃ PRINCIPAL
+  // ============================================================
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(adminSubscriptionProvider);
+    final reviewsState = ref.watch(adminReviewsProvider);
+    final pendingModCount =
+        reviewsState.pendingModerationReviews.length;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Painel Geral de Administração',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            Text(
+              'FARCLIK Angola 🇦🇴 • Subscrições & Moderação',
+              style: TextStyle(
+                fontSize: 11,
+                color: AppColors.textSecondaryLight,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.local_pharmacy_outlined),
+            tooltip: 'Candidaturas de Farmácias',
+            onPressed: () {
+              context.push('/admin/pharmacy-applications');
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Actualizar Dados',
+            onPressed: () {
+              ref.read(adminSubscriptionProvider.notifier).loadAdminData();
+              ref.read(adminReviewsProvider.notifier).loadReviewsData();
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.logout_rounded),
+            tooltip: 'Terminar sessão',
+            onPressed: _logout,
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          isScrollable: true,
+          labelColor: AppColors.primary,
+          unselectedLabelColor: Colors.grey,
+          indicatorColor: AppColors.primary,
+          tabs: [
+            Tab(text: 'Farmácias (${state.totalPharmacies})'),
+            Tab(
+              child: Row(
+                children: [
+                  const Text('Pagamentos'),
+                  if (state.pendingPaymentsCount > 0) ...[
+                    const SizedBox(width: 6),
+                    Badge(
+                      label: Text('${state.pendingPaymentsCount}'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Tab(
+              child: Row(
+                children: [
+                  const Text('Moderação'),
+                  if (pendingModCount > 0) ...[
+                    const SizedBox(width: 6),
+                    Badge(
+                      label: Text('$pendingModCount'),
+                      backgroundColor: Colors.amber.shade900,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const Tab(text: 'Relatório & Analytics 📊'),
+          ],
+        ),
+      ),
+      body: Column(
+        children: [
+          if (state.isLoading)
+            const LinearProgressIndicator(minHeight: 2),
+          if (state.error != null && state.error!.trim().isNotEmpty)
+            Material(
+              color: Colors.orange.shade50,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: Colors.orange.shade900,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        state.error!,
+                        style: TextStyle(
+                          color: Colors.orange.shade900,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                _buildPharmaciesTab(state),
+                _buildPaymentsTab(state),
+                const AdminReviewsModerationTab(),
+                const AdminReviewsAnalyticsTab(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // INDICADORES GERAIS DA PLATAFORMA
+  // ============================================================
+
+  Widget _buildOverviewIndicators(AdminSubscriptionState state) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text(
+              'Visão geral da plataforma',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 2.15,
+            children: [
+              _buildOverviewCard(
+                'Clientes registados',
+                state.totalCustomers,
+                Icons.people_alt_outlined,
+                Colors.blue,
+              ),
+              _buildOverviewCard(
+                'Total de farmácias',
+                state.totalPharmacies,
+                Icons.local_pharmacy_outlined,
+                Colors.green,
+              ),
+              _buildOverviewCard(
+                'Total de reservas',
+                state.totalReservations,
+                Icons.receipt_long_outlined,
+                Colors.deepPurple,
+              ),
+              _buildOverviewCard(
+                'Reservas pagas',
+                state.confirmedPaymentsCount,
+                Icons.verified_outlined,
+                Colors.teal,
+              ),
+              _buildOverviewCard(
+                'Reservas pendentes',
+                state.pendingReservationsCount,
+                Icons.hourglass_top_rounded,
+                Colors.deepOrange,
+              ),
+              _buildOverviewCard(
+                'Reservas expiradas',
+                state.totalExpiredReservations,
+                Icons.event_busy_outlined,
+                Colors.red,
+              ),
+              _buildOverviewCard(
+                'Volume de vendas confirmado',
+                state.confirmedPaymentsValue,
+                Icons.payments_outlined,
+                Colors.orange.shade800,
+                suffix: ' Kz',
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _buildPeriodicStatsCard(state),
+          const SizedBox(height: 12),
+          _buildPopularMedicineCard(state),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // ESTATÍSTICAS DIÁRIAS, SEMANAIS E MENSAIS
+  // ============================================================
+
+  Widget _buildPeriodicStatsCard(AdminSubscriptionState state) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFF16A34A).withValues(alpha: 0.22),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.035),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.analytics_outlined,
+                color: Color(0xFF15803D),
+                size: 21,
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Desempenho da plataforma',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Reservas e vendas com pagamento confirmado',
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.black54,
+            ),
+          ),
+          const SizedBox(height: 14),
+          _buildPeriodRow(
+            'Hoje',
+            state.dailyStats,
+            Icons.today_outlined,
+          ),
+          const Divider(height: 20),
+          _buildPeriodRow(
+            'Últimos 7 dias',
+            state.weeklyStats,
+            Icons.date_range_outlined,
+          ),
+          const Divider(height: 20),
+          _buildPeriodRow(
+            'Este mês',
+            state.monthlyStats,
+            Icons.calendar_month_outlined,
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'As reservas são contabilizadas pela data de criação. '
+            'As vendas são contabilizadas pela data da segunda confirmação.',
+            style: TextStyle(
+              fontSize: 10,
+              color: Colors.black54,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPeriodRow(
+    String label,
+    PlatformPeriodSummary summary,
+    IconData icon,
+  ) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: const Color(0xFFDCFCE7),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Icon(
+            icon,
+            color: const Color(0xFF15803D),
+            size: 19,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 12,
+                runSpacing: 5,
+                children: [
+                  _periodMetric(
+                    'Reservas',
+                    summary.reservations.toString(),
+                    Colors.deepPurple,
+                  ),
+                  _periodMetric(
+                    'Vendas',
+                    summary.confirmedSales.toString(),
+                    Colors.green.shade800,
+                  ),
+                  _periodMetric(
+                    'Valor vendido',
+                    _formatKz(summary.confirmedSalesValueKz),
+                    Colors.blue.shade800,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _periodMetric(String label, String value, Color color) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10,
+            color: Colors.black54,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w900,
+            color: color,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ============================================================
+  // MEDICAMENTO MAIS PROCURADO
+  // ============================================================
+
+  Widget _buildPopularMedicineCard(AdminSubscriptionState state) {
+    final medicine = state.mostPopularMedicine;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFF16A34A).withValues(alpha: 0.22),
+        ),
+      ),
+      child: Row(
+        children: [
+          const CircleAvatar(
+            backgroundColor: Color(0xFFDCFCE7),
+            child: Icon(
+              Icons.medication_outlined,
+              color: Color(0xFF15803D),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Medicamento mais procurado',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF166534),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  medicine?.medicineName ?? 'Sem dados disponíveis',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF15803D),
+                  ),
+                ),
+                if (medicine != null)
+                  Text(
+                    '${medicine.reservationCount} '
+                    '${medicine.reservationCount == 1 ? 'reserva' : 'reservas'}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF166534),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOverviewCard(
+    String label,
+    num value,
+    IconData icon,
+    Color color, {
+    String suffix = '',
+  }) {
+    final formattedValue = value is double
+        ? value.toStringAsFixed(0)
+        : value.toString();
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.22)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.035),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, color: color, size: 21),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$formattedValue$suffix',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: color,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.black54,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // RESUMO DE VENDAS POR FARMÁCIA
+  // ============================================================
+
+  Widget _buildPharmacySalesSummary(
+    AdminSubscriptionState state,
+    PharmacyModel pharm,
+  ) {
+    final sales = state.salesForPharmacy(pharm.id);
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFF16A34A).withValues(alpha: 0.20),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.trending_up_rounded,
+                color: Color(0xFF15803D),
+                size: 19,
+              ),
+              SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  'Desempenho comercial no FARCLIK',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF166534),
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.verified_rounded,
+                color: Color(0xFF16A34A),
+                size: 18,
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Text(
+            '${sales.confirmedSales} '
+            '${sales.confirmedSales == 1 ? 'venda paga' : 'vendas pagas'}'
+            ' • ${_formatKz(sales.confirmedValueKz)}',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF15803D),
+            ),
+          ),
+          const SizedBox(height: 9),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              _buildSalesMetric(
+                'Pagas',
+                sales.paidReservations,
+                const Color(0xFF15803D),
+              ),
+              _buildSalesMetric(
+                'Pendentes',
+                sales.pendingReservations,
+                Colors.deepOrange,
+              ),
+              _buildSalesMetric(
+                'Expiradas',
+                sales.expiredReservations,
+                Colors.red,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSalesMetric(String label, int value, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 9,
+        vertical: 5,
+      ),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: color.withValues(alpha: 0.20),
+        ),
+      ),
+      child: Text(
+        '$label: $value',
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // SEPARADOR FARMÁCIAS
+  // ============================================================
+
+  Widget _buildPharmaciesTab(AdminSubscriptionState state) {
+    final filtered = state.pharmacies.where((p) {
+      if (_selectedFilter != 'Todos' &&
+          p.subscriptionStatus != _selectedFilter) {
+        return false;
+      }
+
+      if (_searchQuery.isNotEmpty) {
+        final q = _searchQuery.toLowerCase();
+
+        return p.name.toLowerCase().contains(q) ||
+            p.province.toLowerCase().contains(q);
+      }
+
+      return true;
+    }).toList();
+
+    if (state.isLoading && state.pharmacies.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    return ListView(
+      padding: EdgeInsets.zero,
+      children: [
+        _buildOverviewIndicators(state),
+
+        if (state.expiredReservationsError != null &&
+            state.expiredReservationsError!.trim().isNotEmpty)
+          _buildErrorNotice(
+            'Não foi possível carregar a contagem de reservas expiradas. '
+            'Detalhe: ${state.expiredReservationsError}',
+            Colors.red,
+          ),
+
+        if (state.salesError != null &&
+            state.salesError!.trim().isNotEmpty)
+          _buildErrorNotice(
+            'Não foi possível carregar os indicadores de vendas. '
+            'Detalhe: ${state.salesError}',
+            Colors.orange,
+          ),
+
+        if (state.popularMedicinesError != null &&
+            state.popularMedicinesError!.trim().isNotEmpty)
+          _buildErrorNotice(
+            'Não foi possível carregar os medicamentos mais procurados. '
+            'Detalhe: ${state.popularMedicinesError}',
+            Colors.orange,
+          ),
+
+        if (state.periodicStatsError != null &&
+            state.periodicStatsError!.trim().isNotEmpty)
+          _buildErrorNotice(
+            'Não foi possível carregar as estatísticas por período. '
+            'Detalhe: ${state.periodicStatsError}',
+            Colors.orange,
+          ),
+
+        Container(
+          margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.grey.shade50,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              _buildKpiChip('Trial (3M)', state.trialCount, Colors.blue),
+              const SizedBox(width: 8),
+              _buildKpiChip('Ativos', state.activeCount, Colors.green),
+              const SizedBox(width: 8),
+              _buildKpiChip(
+                'Expirados',
+                state.expiredCount,
+                Colors.amber.shade800,
+              ),
+              const SizedBox(width: 8),
+              _buildKpiChip('Bloqueados', state.blockedCount, Colors.red),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 8,
+          ),
+          child: Column(
+            children: [
+              TextField(
+                decoration: InputDecoration(
+                  hintText:
+                      'Pesquisar farmácia por nome ou província...',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear),
+                          onPressed: () {
+                            setState(() => _searchQuery = '');
+                          },
+                        )
+                      : null,
+                ),
+                onChanged: (val) {
+                  setState(() => _searchQuery = val);
+                },
+              ),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    FilterChip(
+                      label: const Text('Todos'),
+                      selected: _selectedFilter == 'Todos',
+                      onSelected: (_) {
+                        setState(() => _selectedFilter = 'Todos');
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    FilterChip(
+                      label: const Text('Trial Gratuito (3M)'),
+                      selected: _selectedFilter == 'trial',
+                      onSelected: (_) {
+                        setState(() => _selectedFilter = 'trial');
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    FilterChip(
+                      label: const Text('Ativos (15.000 Kz)'),
+                      selected: _selectedFilter == 'active',
+                      onSelected: (_) {
+                        setState(() => _selectedFilter = 'active');
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    FilterChip(
+                      label: const Text('Expirados'),
+                      selected: _selectedFilter == 'expired',
+                      onSelected: (_) {
+                        setState(() => _selectedFilter = 'expired');
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    FilterChip(
+                      label: const Text('Bloqueados'),
+                      selected: _selectedFilter == 'blocked',
+                      onSelected: (_) {
+                        setState(() => _selectedFilter = 'blocked');
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (filtered.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Center(
+              child: Text(
+                state.pharmacies.isEmpty
+                    ? 'Não existem farmácias registadas.'
+                    : 'Não foram encontradas farmácias.',
+              ),
+            ),
+          )
+        else
+          ...filtered.map((pharm) {
+            return Card(
+              margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: _getStatusColor(
+                      pharm.subscriptionStatus,
+                    ).withValues(alpha: 0.15),
+                    child: Icon(
+                      _getStatusIcon(pharm.subscriptionStatus),
+                      color: _getStatusColor(pharm.subscriptionStatus),
+                    ),
+                  ),
+                  title: Text(
+                    pharm.name,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('${pharm.province} • ${pharm.district}'),
+                      if (pharm.subscriptionStatus == 'trial')
+                        Text(
+                          'Trial de 3 Meses: Restam '
+                          '${pharm.daysLeftInTrial} dias',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.blue,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        )
+                      else if (pharm.subscriptionStatus == 'active')
+                        Text(
+                          'Próximo Pagamento: em '
+                          '${pharm.daysUntilPaymentDue} dias '
+                          '(15.000 Kz/mês)',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.green,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        )
+                      else
+                        const Text(
+                          'Subscrição Expirada / Acesso Suspenso',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.red,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      _buildPharmacySalesSummary(state, pharm),
+                    ],
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _getStatusColor(
+                            pharm.subscriptionStatus,
+                          ).withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _getStatusLabel(pharm.subscriptionStatus),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: _getStatusColor(
+                              pharm.subscriptionStatus,
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(
+                          Icons.edit_note_rounded,
+                          color: AppColors.primary,
+                        ),
+                        tooltip: 'Gerir Subscrição',
+                        onPressed: () {
+                          _showChangeStatusDialog(pharm);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _buildErrorNotice(String message, MaterialColor color) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.shade50,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.shade200),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            color: color.shade900,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                color: color.shade900,
+                fontSize: 11,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // SEPARADOR PAGAMENTOS
+  // ============================================================
+
+  Widget _buildPaymentsTab(AdminSubscriptionState state) {
+    if (state.isLoading && state.payments.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (state.payments.isEmpty) {
+      return const Center(
+        child: Text(
+          'Nenhum comprovativo de pagamento registado.',
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: state.payments.length,
+      itemBuilder: (context, index) {
+        final pay = state.payments[index];
+        final isPending = pay.status == 'pending';
+        final isApproved = pay.status == 'approved';
+
+        return Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        pay.pharmacyName,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
+                    ),
+                    Chip(
+                      label: Text(
+                        isApproved
+                            ? 'Aprovado'
+                            : (isPending ? 'Pendente' : 'Rejeitado'),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 11,
+                        ),
+                      ),
+                      backgroundColor: isApproved
+                          ? Colors.green
+                          : (isPending ? Colors.amber.shade900 : Colors.red),
+                    ),
+                  ],
+                ),
+                Text(
+                  'Valor: ${pay.amount.toInt()} Kz (Mensalidade)',
+                  style: const TextStyle(
+                    color: Colors.green,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text('Método: ${pay.paymentMethod}'),
+                Text('Referência: ${pay.referenceNumber ?? 'N/A'}'),
+                if (pay.notes != null)
+                  Text(
+                    'Obs: ${pay.notes}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                if (isPending)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.fact_check_rounded),
+                      label: const Text('Analisar & Aprovar Pagamento'),
+                      onPressed: () => _showProofDialog(pay),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // ============================================================
+  // INDICADORES DE SUBSCRIÇÃO
+  // ============================================================
+
+  Widget _buildKpiChip(String label, int count, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          vertical: 8,
+          horizontal: 4,
+        ),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.3)),
+        ),
+        child: Column(
+          children: [
+            Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w900,
+                color: color,
+              ),
+            ),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.bold,
+                color: color.withValues(alpha: 0.8),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Color _getStatusColor(String status) {
+    switch (status) {
+      case 'active':
+        return Colors.green;
+      case 'trial':
+        return Colors.blue;
+      case 'expired':
+        return Colors.amber.shade900;
+      case 'blocked':
+        return Colors.red;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  IconData _getStatusIcon(String status) {
+    switch (status) {
+      case 'active':
+        return Icons.verified_rounded;
+      case 'trial':
+        return Icons.timer_rounded;
+      case 'expired':
+        return Icons.warning_rounded;
+      case 'blocked':
+        return Icons.lock_rounded;
+      default:
+        return Icons.help_outline;
+    }
+  }
+
+  String _getStatusLabel(String status) {
+    switch (status) {
+      case 'active':
+        return 'Ativo';
+      case 'trial':
+        return 'Trial 3M';
+      case 'expired':
+        return 'Expirado';
+      case 'blocked':
+        return 'Bloqueado';
+      default:
+        return status;
+    }
+  }
+}
