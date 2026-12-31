@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -1121,17 +1122,15 @@ class SupabaseDatabaseService {
   // PAGAMENTOS DAS FARMÁCIAS
   // ============================================================
 
-  Future<void> submitPharmacyPayment(
-    PharmacyPaymentModel payment,
-  ) async {
+  /// Compatibilidade temporária com o provider anterior. O novo fluxo
+  /// deve utilizar submitPharmacyPaymentWithProof para carregar bytes
+  /// para o bucket privado, sem aceitar URLs arbitrários.
+  @Deprecated('Utiliza submitPharmacyPaymentWithProof.')
+  Future<void> submitPharmacyPayment(PharmacyPaymentModel payment) async {
     final currentUser = _client.auth.currentUser;
-
     if (currentUser == null) {
-      throw Exception(
-        'Inicia sessão para registar o pagamento.',
-      );
+      throw Exception('Inicia sessão para registar o pagamento.');
     }
-
     if (payment.paymentMethod.trim().isEmpty ||
         payment.proofUrl == null ||
         payment.proofUrl!.trim().isEmpty ||
@@ -1140,7 +1139,6 @@ class SupabaseDatabaseService {
         'O método de pagamento, o comprovativo e o período são obrigatórios.',
       );
     }
-
     try {
       final result = await _client.rpc(
         'farclik_registar_pagamento_farmacia',
@@ -1152,24 +1150,179 @@ class SupabaseDatabaseService {
           'p_period_months': payment.periodMonths,
         },
       );
+      final paymentId = result?.toString().trim() ?? '';
+      if (paymentId.isEmpty ||
+          paymentId.toLowerCase() == 'false' ||
+          paymentId.toLowerCase() == 'null') {
+        throw Exception('O Supabase não devolveu o identificador do pagamento.');
+      }
+    } on PostgrestException catch (e) {
+      throw Exception('O Supabase não aceitou o registo do pagamento: ${e.message}');
+    } catch (e) {
+      throw Exception('Não foi possível registar o pagamento: $e');
+    }
+  }
+
+  static const String _pharmacyProofBucket = 'pharmacy-licenses';
+  static const int _maxPharmacyProofSize = 10 * 1024 * 1024;
+
+  String _pharmacyProofExtension(String fileName) {
+    final normalized = fileName.trim().toLowerCase();
+    final dotIndex = normalized.lastIndexOf('.');
+    if (dotIndex < 0 || dotIndex == normalized.length - 1) {
+      throw ArgumentError('O comprovativo deve ser PDF, JPG, JPEG ou PNG.');
+    }
+
+    final extension = normalized.substring(dotIndex + 1);
+    if (!const {'pdf', 'jpg', 'jpeg', 'png'}.contains(extension)) {
+      throw ArgumentError('Formato de comprovativo não permitido.');
+    }
+    return extension;
+  }
+
+  String _pharmacyProofContentType(String extension) {
+    switch (extension) {
+      case 'pdf':
+        return 'application/pdf';
+      case 'jpg':
+      case 'jpeg':
+        return 'image/jpeg';
+      case 'png':
+        return 'image/png';
+      default:
+        throw ArgumentError('Formato de comprovativo não suportado.');
+    }
+  }
+
+  /// Carrega o comprovativo no bucket privado existente e regista o
+  /// caminho relativo através da RPC já implementada no Supabase.
+  /// Se a RPC falhar depois do upload, o ficheiro não é eliminado:
+  /// não existe confirmação de uma policy DELETE para este bucket.
+  Future<void> submitPharmacyPaymentWithProof({
+    required String paymentMethod,
+    required String? referenceNumber,
+    required int periodMonths,
+    required Uint8List proofBytes,
+    required String proofFileName,
+    String? notes,
+  }) async {
+    final currentUser = await _requirePharmacyUser();
+    final normalizedMethod = paymentMethod.trim();
+    final normalizedReference = referenceNumber?.trim();
+    final normalizedNotes = notes?.trim();
+
+    if (normalizedMethod.isEmpty || periodMonths < 1) {
+      throw ArgumentError('O método de pagamento e o período são obrigatórios.');
+    }
+    if (proofBytes.isEmpty) {
+      throw ArgumentError('O comprovativo seleccionado está vazio.');
+    }
+    if (proofBytes.length > _maxPharmacyProofSize) {
+      throw ArgumentError('O comprovativo excede o limite de 10 MB.');
+    }
+
+    final extension = _pharmacyProofExtension(proofFileName);
+    final storagePath =
+        '${currentUser.id}/payments/comprovativo_${DateTime.now().microsecondsSinceEpoch}.$extension';
+
+    try {
+      await _client.storage.from(_pharmacyProofBucket).uploadBinary(
+            storagePath,
+            proofBytes,
+            fileOptions: FileOptions(
+              contentType: _pharmacyProofContentType(extension),
+              upsert: false,
+            ),
+          );
+
+      final result = await _client.rpc(
+        'farclik_registar_pagamento_farmacia',
+        params: {
+          'p_payment_method': normalizedMethod,
+          'p_reference_number': normalizedReference?.isEmpty == true
+              ? null
+              : normalizedReference,
+          'p_proof_url': storagePath,
+          'p_notes': normalizedNotes?.isEmpty == true ? null : normalizedNotes,
+          'p_period_months': periodMonths,
+        },
+      );
 
       final paymentId = result?.toString().trim() ?? '';
-
       if (paymentId.isEmpty ||
           paymentId.toLowerCase() == 'false' ||
           paymentId.toLowerCase() == 'null') {
         throw Exception(
-          'O Supabase não devolveu o identificador do pagamento.',
+          'O Supabase não devolveu o identificador do pagamento. '
+          'O comprovativo foi carregado, mas o registo carece de verificação.',
         );
       }
     } on PostgrestException catch (e) {
       throw Exception(
-        'O Supabase não aceitou o registo do pagamento: ${e.message}',
+        'O comprovativo foi carregado, mas o Supabase recusou o registo: ${e.message}',
       );
     } catch (e) {
-      throw Exception(
-        'Não foi possível registar o pagamento: $e',
-      );
+      throw Exception('Não foi possível registar o pagamento: $e');
+    }
+  }
+
+  /// Consulta apenas os pagamentos da farmácia associada ao utilizador.
+  Future<List<PharmacyPaymentModel>> getOwnedPharmacyPayments() async {
+    try {
+      final pharmacy = await getOwnedPharmacy();
+      if (pharmacy == null || pharmacy.id.trim().isEmpty) {
+        throw Exception('Esta conta não tem uma farmácia associada.');
+      }
+
+      final response = await _client
+          .from('pharmacy_payments')
+          .select()
+          .eq('pharmacy_id', pharmacy.id.trim())
+          .order('created_at', ascending: false);
+
+      return List<Map<String, dynamic>>.from(response)
+          .map(PharmacyPaymentModel.fromJson)
+          .toList();
+    } on PostgrestException catch (e) {
+      throw Exception('Não foi possível carregar o histórico de pagamentos: ${e.message}');
+    } catch (e) {
+      throw Exception('Falha ao consultar o histórico de pagamentos: $e');
+    }
+  }
+
+  /// Gera URL temporário para um comprovativo do bucket privado.
+  /// A autorização efectiva continua a ser aplicada pelas policies Storage.
+  Future<String> createPharmacyPaymentProofSignedUrl(String proofPath) async {
+    final path = proofPath.trim();
+    if (path.isEmpty || path.startsWith('/') || path.contains('..')) {
+      throw ArgumentError('O caminho do comprovativo é inválido.');
+    }
+
+    final currentUser = _client.auth.currentUser;
+    if (currentUser == null) {
+      throw Exception('Inicia sessão para consultar o comprovativo.');
+    }
+
+    try {
+      final profile = await _client
+          .from('profiles')
+          .select('role')
+          .eq('id', currentUser.id)
+          .maybeSingle();
+      if (profile == null || profile['role'] != 'admin') {
+        final pharmacy = await getOwnedPharmacy();
+        if (pharmacy == null || !path.startsWith('${currentUser.id}/')) {
+          throw Exception('Não tens autorização para consultar este comprovativo.');
+        }
+      }
+
+      return await _client.storage
+          .from(_pharmacyProofBucket)
+          .createSignedUrl(path, 600);
+    } on StorageException catch (e) {
+      throw Exception('Não foi possível abrir o comprovativo: ${e.message}');
+    } catch (e) {
+      throw Exception('Falha ao gerar o acesso temporário ao comprovativo: $e');
     }
   }
 
