@@ -7,8 +7,6 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../pharmacies/domain/pharmacy_model.dart';
 import '../../../pharmacies/domain/pharmacy_payment_model.dart';
-import '../../../reviews/domain/review_model.dart';
-import '../../domain/admin_notification_model.dart';
 import '../providers/admin_subscription_provider.dart';
 import '../providers/admin_reviews_provider.dart';
 import '../widgets/admin_reviews_moderation_tab.dart';
