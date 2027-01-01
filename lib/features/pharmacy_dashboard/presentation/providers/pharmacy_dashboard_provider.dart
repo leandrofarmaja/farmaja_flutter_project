@@ -145,6 +145,11 @@ class PharmacyDashboardNotifier
   bool _refreshingReservations = false;
   bool _reservationRefreshRequested = false;
 
+  // Sincroniza os dados da farmácia (incluindo a subscrição) sem
+  // iniciar um carregamento geral nem interferir com reservas/pagamentos.
+  bool _refreshingPharmacyDetails = false;
+  bool _pharmacyDetailsRefreshRequested = false;
+
   // Só a consulta de reservas mais recente pode actualizar o estado.
   int _reservationRequestId = 0;
 
@@ -535,11 +540,61 @@ class PharmacyDashboardNotifier
         if (!mounted) return;
         if (state.pharmacyDetails?.id != pharmacyId) return;
 
-        // O método controla pedidos sobrepostos e repete a leitura caso
-        // chegue outro evento enquanto a consulta anterior está em curso.
+        // Mantém reservas e dados da subscrição sincronizados em ciclos
+        // independentes: uma falha numa leitura não bloqueia a outra.
         unawaited(_refreshPharmacyReservations(pharmacyId));
+        unawaited(_refreshPharmacyDetails(pharmacyId));
       },
     );
+  }
+
+  /// Actualiza apenas os dados da farmácia, sem recarregar reservas,
+  /// medicamentos ou pagamentos.
+  ///
+  /// A consulta é serializada: se chegar um novo pedido durante a leitura,
+  /// é feita uma leitura adicional. Respostas de outra farmácia são ignoradas.
+  /// Falhas são isoladas para não substituir o estado nem o erro das reservas.
+  Future<void> _refreshPharmacyDetails(String pharmacyId) async {
+    if (!mounted || pharmacyId.isEmpty) return;
+    if (state.pharmacyDetails?.id != pharmacyId) return;
+
+    if (_refreshingPharmacyDetails) {
+      _pharmacyDetailsRefreshRequested = true;
+      return;
+    }
+
+    _refreshingPharmacyDetails = true;
+
+    try {
+      do {
+        _pharmacyDetailsRefreshRequested = false;
+
+        try {
+          final pharmacy = await _dbService
+              .getOwnedPharmacy()
+              .timeout(_saveTimeout);
+
+          if (!mounted) return;
+          if (state.pharmacyDetails?.id != pharmacyId) return;
+
+          // Não limpar nem substituir a farmácia activa se a consulta
+          // devolver null ou uma associação diferente.
+          if (pharmacy == null || pharmacy.id != pharmacyId) continue;
+
+          state = state.copyWith(
+            pharmacyDetails: pharmacy,
+            activePharmacyName: pharmacy.name,
+          );
+        } catch (_) {
+          // O polling seguinte tentará novamente. Não alterar o estado
+          // de reservas nem apresentar um erro transitório de subscrição.
+        }
+      } while (_pharmacyDetailsRefreshRequested && mounted &&
+          state.pharmacyDetails?.id == pharmacyId);
+    } finally {
+      _refreshingPharmacyDetails = false;
+      _pharmacyDetailsRefreshRequested = false;
+    }
   }
 
   Future<void> _removeReservationChannelOnly() async {
