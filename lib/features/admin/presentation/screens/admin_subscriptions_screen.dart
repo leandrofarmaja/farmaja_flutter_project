@@ -107,191 +107,46 @@ class _AdminSubscriptionsScreenState
   // GERIR SUBSCRIÇÃO
   // ============================================================
 
-  void _showChangeStatusDialog(PharmacyModel pharm) {
-    String selectedStatus = pharm.subscriptionStatus;
-    int extendMonths = 1;
-    bool isSaving = false;
-    String? dialogError;
+  void _showSubscriptionDetailsDialog(PharmacyModel pharm) {
+    // A alteração manual do estado não está suportada pelo serviço actual.
+    // Mantém-se a acção de consulta, sem chamar uma operação não implementada.
+    final status = switch (pharm.subscriptionStatus.toLowerCase()) {
+      'trial' => 'Período experimental',
+      'active' => 'Activa',
+      'expired' => 'Expirada',
+      'blocked' => 'Bloqueada',
+      _ => pharm.subscriptionStatus,
+    };
 
-    showDialog(
+    showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            return AlertDialog(
-              title: Text('Gerir Subscrição: ${pharm.name}'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Estado da Subscrição:',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedStatus,
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'trial',
-                        child: Text('Trial Gratuito (3 Meses)'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'active',
-                        child: Text('Ativo (Mensalidade Paga)'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'expired',
-                        child: Text('Expirado (Aguarda Pagamento)'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'blocked',
-                        child: Text('Bloqueado (Acesso Suspenso)'),
-                      ),
-                    ],
-                    onChanged: isSaving
-                        ? null
-                        : (val) {
-                            if (val != null) {
-                              setModalState(() {
-                                selectedStatus = val;
-                                dialogError = null;
-                              });
-                            }
-                          },
-                  ),
-                  const SizedBox(height: 12),
-                  if (selectedStatus == 'active') ...[
-                    const Text(
-                      'Período de Renovação:',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    DropdownButtonFormField<int>(
-                      initialValue: extendMonths,
-                      items: const [
-                        DropdownMenuItem(
-                          value: 1,
-                          child: Text('1 Mês (15.000 Kz)'),
-                        ),
-                        DropdownMenuItem(
-                          value: 3,
-                          child: Text('3 Meses (45.000 Kz)'),
-                        ),
-                        DropdownMenuItem(
-                          value: 6,
-                          child: Text('6 Meses (90.000 Kz)'),
-                        ),
-                        DropdownMenuItem(
-                          value: 12,
-                          child: Text('12 Meses (180.000 Kz)'),
-                        ),
-                      ],
-                      onChanged: isSaving
-                          ? null
-                          : (val) {
-                              if (val != null) {
-                                setModalState(() {
-                                  extendMonths = val;
-                                });
-                              }
-                            },
-                    ),
-                  ],
-                  if (dialogError != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      dialogError!,
-                      style: const TextStyle(
-                        color: Colors.red,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: isSaving
-                      ? null
-                      : () => Navigator.pop(dialogContext),
-                  child: const Text('Cancelar'),
-                ),
-                FilledButton(
-                  onPressed: isSaving
-                      ? null
-                      : () async {
-                          setModalState(() {
-                            isSaving = true;
-                            dialogError = null;
-                          });
-
-                          DateTime? newDueDate;
-
-                          if (selectedStatus == 'active') {
-                            newDueDate = DateTime.now().add(
-                              Duration(days: 30 * extendMonths),
-                            );
-                          } else if (selectedStatus == 'trial') {
-                            newDueDate = DateTime.now().add(
-                              const Duration(days: 90),
-                            );
-                          }
-
-                          try {
-                            final success = await ref
-                                .read(adminSubscriptionProvider.notifier)
-                                .setPharmacyStatus(
-                                  pharm.id,
-                                  selectedStatus,
-                                  customDueDate: newDueDate,
-                                );
-
-                            if (!mounted || !dialogContext.mounted) return;
-
-                            final currentState =
-                                ref.read(adminSubscriptionProvider);
-
-                            if (!success) {
-                              setModalState(() {
-                                isSaving = false;
-                                dialogError = currentState.error ??
-                                    'Não foi possível actualizar a subscrição.';
-                              });
-                              return;
-                            }
-
-                            Navigator.pop(dialogContext);
-
-                            _showMessage(
-                              _operationMessage(
-                                'Subscrição de ${pharm.name} actualizada.',
-                                currentState.error,
-                              ),
-                            );
-                          } catch (e) {
-                            setModalState(() {
-                              isSaving = false;
-                              dialogError = 'Erro ao guardar: $e';
-                            });
-                          }
-                        },
-                  child: isSaving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text('Guardar Alterações'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Subscrição: ${pharm.name}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Estado actual',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 6),
+            Text(status),
+            const SizedBox(height: 12),
+            const Text(
+              'A activação ou renovação é efectuada após a validação e '
+              'aprovação de um comprovativo de pagamento. Não é permitida '
+              'a alteração manual do estado neste ecrã.',
+            ),
+          ],
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Fechar'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -300,7 +155,6 @@ class _AdminSubscriptionsScreenState
   // ============================================================
 
   void _showProofDialog(PharmacyPaymentModel pay) {
-    int extendMonths = pay.periodMonths;
     bool isProcessing = false;
     String? dialogError;
 
@@ -335,7 +189,7 @@ class _AdminSubscriptionsScreenState
                     ? await notifier.approvePayment(
                         pay.id,
                         pay.pharmacyId,
-                        extendMonths,
+                        pay.periodMonths,
                       )
                     : await notifier.rejectPayment(
                         pay.id,
@@ -389,6 +243,7 @@ class _AdminSubscriptionsScreenState
                         color: Colors.green,
                       ),
                     ),
+                    Text('Plano solicitado: ${pay.periodMonths} meses'),
                     Text('Método: ${pay.paymentMethod}'),
                     Text('Referência: ${pay.referenceNumber ?? 'N/A'}'),
                     if (pay.notes != null) Text('Obs: ${pay.notes}'),
@@ -1468,12 +1323,12 @@ class _AdminSubscriptionsScreenState
                       ),
                       IconButton(
                         icon: const Icon(
-                          Icons.edit_note_rounded,
+                          Icons.info_outline_rounded,
                           color: AppColors.primary,
                         ),
-                        tooltip: 'Gerir Subscrição',
+                        tooltip: 'Consultar subscrição',
                         onPressed: () {
-                          _showChangeStatusDialog(pharm);
+                          _showSubscriptionDetailsDialog(pharm);
                         },
                       ),
                     ],
