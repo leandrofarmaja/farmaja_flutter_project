@@ -8,7 +8,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/services/supabase_database_service.dart';
 import '../../../../core/services/pharmacy_notification_service.dart';
 import '../../../../core/services/reservation_sound_service.dart';
-import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../medicines/domain/medicine_model.dart';
 import '../../../pharmacies/domain/pharmacy_model.dart';
 import '../../../pharmacies/domain/pharmacy_payment_model.dart';
@@ -145,7 +144,6 @@ class PharmacyDashboardNotifier
 
   bool _refreshingReservations = false;
   bool _reservationRefreshRequested = false;
-  bool _configuringReservationSubscription = false;
 
   // Sincroniza os dados da farmácia (incluindo a subscrição) sem
   // iniciar um carregamento geral nem interferir com reservas/pagamentos.
@@ -169,16 +167,10 @@ class PharmacyDashboardNotifier
   // Impede que respostas antigas do contador substituam as mais recentes.
   int _unreadCountRequestId = 0;
 
-  PharmacyDashboardNotifier(
-    this._dbService, {
-    bool autoLoad = true,
-  })  : _notificationService = PharmacyNotificationService(_dbService),
+  PharmacyDashboardNotifier(this._dbService)
+      : _notificationService = PharmacyNotificationService(_dbService),
         super(PharmacyDashboardState(isLoading: true)) {
-    // Mantém compatibilidade com instanciações directas do notifier.
-    // O provider principal aguarda a inicialização do AuthProvider.
-    if (autoLoad) {
-      unawaited(loadDashboardData());
-    }
+    loadDashboardData();
   }
 
   /// Carrega o painel.
@@ -392,21 +384,6 @@ class PharmacyDashboardNotifier
   Future<void> _configureReservationSubscription(
     String pharmacyId,
   ) async {
-    if (!mounted || pharmacyId.isEmpty) return;
-    if (state.pharmacyDetails?.id != pharmacyId) return;
-    if (_configuringReservationSubscription) return;
-
-    _configuringReservationSubscription = true;
-    try {
-      await _configureReservationSubscriptionInternal(pharmacyId);
-    } finally {
-      _configuringReservationSubscription = false;
-    }
-  }
-
-  Future<void> _configureReservationSubscriptionInternal(
-    String pharmacyId,
-  ) async {
     if (!mounted) return;
     if (state.pharmacyDetails?.id != pharmacyId) return;
 
@@ -563,14 +540,9 @@ class PharmacyDashboardNotifier
         if (!mounted) return;
         if (state.pharmacyDetails?.id != pharmacyId) return;
 
-        // Se o canal Realtime caiu, tenta restabelecê-lo. Enquanto isso,
-        // o polling continua a reconciliar as reservas sem depender do canal.
-        if (_reservationChannel == null &&
-            !_configuringReservationSubscription) {
-          unawaited(_configureReservationSubscription(pharmacyId));
-        } else {
-          unawaited(_refreshPharmacyReservations(pharmacyId));
-        }
+        // Mantém reservas e dados da subscrição sincronizados em ciclos
+        // independentes: uma falha numa leitura não bloqueia a outra.
+        unawaited(_refreshPharmacyReservations(pharmacyId));
         unawaited(_refreshPharmacyDetails(pharmacyId));
       },
     );
@@ -1459,37 +1431,5 @@ class PharmacyDashboardNotifier
 final pharmacyDashboardProvider = StateNotifierProvider<
     PharmacyDashboardNotifier, PharmacyDashboardState>((ref) {
   final dbService = ref.watch(supabaseDatabaseServiceProvider);
-  final notifier = PharmacyDashboardNotifier(
-    dbService,
-    autoLoad: false,
-  );
-
-  String? lastRequestedUserId;
-
-  void loadWhenPharmacyAuthIsReady(AuthState authState) {
-    if (!authState.isInitialized || authState.isLoading) return;
-
-    final authenticatedUser = authState.user;
-    final role = authenticatedUser?.role.trim().toLowerCase();
-
-    if (role != 'pharmacy' || authenticatedUser == null) {
-      lastRequestedUserId = null;
-      return;
-    }
-
-    // Evita recarregamentos provocados por alterações de estado do perfil
-    // da mesma sessão. Uma nova conta autenticada pode iniciar novo ciclo.
-    if (lastRequestedUserId == authenticatedUser.id) return;
-    lastRequestedUserId = authenticatedUser.id;
-    unawaited(notifier.loadDashboardData());
-  }
-
-  // Não iniciar consultas antes de o AuthNotifier concluir a recuperação
-  // da sessão e validar o perfil da farmácia.
-  ref.listen<AuthState>(authProvider, (previous, next) {
-    loadWhenPharmacyAuthIsReady(next);
-  });
-
-  loadWhenPharmacyAuthIsReady(ref.read(authProvider));
-  return notifier;
+  return PharmacyDashboardNotifier(dbService);
 });
