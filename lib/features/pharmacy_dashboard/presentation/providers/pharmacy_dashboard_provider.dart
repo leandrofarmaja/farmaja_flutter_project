@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/services/supabase_database_service.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../../core/services/pharmacy_notification_service.dart';
 import '../../../../core/services/reservation_sound_service.dart';
 import '../../../medicines/domain/medicine_model.dart';
@@ -167,10 +168,14 @@ class PharmacyDashboardNotifier
   // Impede que respostas antigas do contador substituam as mais recentes.
   int _unreadCountRequestId = 0;
 
-  PharmacyDashboardNotifier(this._dbService)
-      : _notificationService = PharmacyNotificationService(_dbService),
-        super(PharmacyDashboardState(isLoading: true)) {
-    loadDashboardData();
+  PharmacyDashboardNotifier(
+    this._dbService, {
+    bool autoLoad = true,
+  }) : _notificationService = PharmacyNotificationService(_dbService),
+       super(PharmacyDashboardState(isLoading: autoLoad)) {
+    if (autoLoad) {
+      loadDashboardData();
+    }
   }
 
   /// Carrega o painel.
@@ -1431,5 +1436,33 @@ class PharmacyDashboardNotifier
 final pharmacyDashboardProvider = StateNotifierProvider<
     PharmacyDashboardNotifier, PharmacyDashboardState>((ref) {
   final dbService = ref.watch(supabaseDatabaseServiceProvider);
-  return PharmacyDashboardNotifier(dbService);
+  final notifier = PharmacyDashboardNotifier(
+    dbService,
+    autoLoad: false,
+  );
+
+  String? startedForUserId;
+
+  void startWhenAuthenticated(AuthState authState) {
+    if (!authState.isInitialized || authState.isLoading) return;
+
+    final user = authState.user;
+    if (user == null || user.role.trim().toLowerCase() != 'pharmacy') {
+      startedForUserId = null;
+      return;
+    }
+
+    if (startedForUserId == user.id) return;
+
+    startedForUserId = user.id;
+    unawaited(notifier.loadDashboardData());
+  }
+
+  ref.listen<AuthState>(authProvider, (previous, next) {
+    startWhenAuthenticated(next);
+  });
+
+  startWhenAuthenticated(ref.read(authProvider));
+
+  return notifier;
 });
